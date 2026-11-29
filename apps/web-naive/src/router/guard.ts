@@ -89,34 +89,56 @@ function setupAccessGuard(router: Router) {
     if (accessStore.isAccessChecked) {
       return true;
     }
-    // 生成路由表
-    // 当前登录用户拥有的角色标识列表
-    const userInfo = userStore.userInfo || (await authStore.fetchUserInfo());
-    const userRoles = userInfo.roles ?? [];
+    try {
+      // 生成路由表
+      // 当前登录用户拥有的角色标识列表
+      const userInfo = userStore.userInfo || (await authStore.fetchUserInfo());
+      const userRoles = userInfo.roles ?? [];
 
-    // 生成菜单和路由
-    const { accessibleMenus, accessibleRoutes } = await generateAccess({
-      roles: userRoles,
-      router,
-      // 则会在菜单中显示，但是访问会被重定向到403
-      routes: accessRoutes,
-    });
+      // 生成菜单和路由
+      const { accessibleMenus, accessibleRoutes } = await generateAccess({
+        roles: userRoles,
+        router,
+        // 则会在菜单中显示，但是访问会被重定向到403
+        routes: accessRoutes,
+      });
 
-    // 保存菜单信息和路由信息
-    accessStore.setAccessMenus(accessibleMenus);
-    accessStore.setAccessRoutes(accessibleRoutes);
-    accessStore.setIsAccessChecked(true);
-    // 仅当恰好访问首页本身（无 query）时才按用户 homePath 重定向，
-    // 避免整页刷新 /cemetery/plot-map?section=xx 这类深度链接被弹走
-    const redirectPath = (from.query.redirect ??
-      (to.fullPath === preferences.app.defaultHomePath
-        ? userInfo.homePath || preferences.app.defaultHomePath
-        : to.fullPath)) as string;
+      // 保存菜单信息和路由信息
+      accessStore.setAccessMenus(accessibleMenus);
+      accessStore.setAccessRoutes(accessibleRoutes);
+      accessStore.setIsAccessChecked(true);
+      // 仅当恰好访问首页本身（无 query）时才按用户 homePath 重定向，
+      // 避免整页刷新 /cemetery/plot-map?section=xx 这类深度链接被弹走
+      const redirectPath = (from.query.redirect ??
+        (to.fullPath === preferences.app.defaultHomePath
+          ? userInfo.homePath || preferences.app.defaultHomePath
+          : to.fullPath)) as string;
 
-    return {
-      ...router.resolve(decodeURIComponent(redirectPath)),
-      replace: true,
-    };
+      return {
+        ...router.resolve(decodeURIComponent(redirectPath)),
+        replace: true,
+      };
+    } catch (error) {
+      // 凭证失效自愈：本地登录态已死（token 过期 / 后端会话失效），
+      // 必须清干净并回登录页，否则首次导航失败 → RouterView 永远空白，
+      // 用户连登录表单都看不到（表现为「无法登录」）。
+      console.warn(
+        'Access guard: fetch user info failed, clearing session.',
+        error,
+      );
+      userStore.setUserInfo(null);
+      accessStore.setAccessToken(null);
+      accessStore.setAccessCodes([]);
+      accessStore.setIsAccessChecked(false);
+      return {
+        path: LOGIN_PATH,
+        query:
+          to.fullPath === preferences.app.defaultHomePath
+            ? {}
+            : { redirect: encodeURIComponent(to.fullPath) },
+        replace: true,
+      };
+    }
   });
 }
 
