@@ -222,6 +222,7 @@ const parkName = computed(
 interface Crumb {
   label: string;
   ratio?: number;
+  section?: CemeterySection;
 }
 
 const crumbs = computed<Crumb[]>(() => {
@@ -237,6 +238,7 @@ const crumbs = computed<Crumb[]>(() => {
   for (const item of chain) {
     const stat =
       treeOptions.value.length > 0 ? statOfSectionCached(item.id) : null;
+    const hasChildren = sections.value.some((i) => i.parentId === item.id);
     if (item.id === section.id) {
       const built = plots.value.filter((p) => p.buildStatus === 'built').length;
       const sold = plots.value.filter(
@@ -246,10 +248,15 @@ const crumbs = computed<Crumb[]>(() => {
           p.buildStatus === 'built',
       ).length;
       const ratio = built ? Math.round((sold / built) * 100) : 0;
-      out.push({ label: item.name, ratio });
+      out.push({
+        label: item.name,
+        ratio: hasChildren ? undefined : ratio,
+        section: item,
+      });
     } else {
       out.push({
         label: item.name + (stat ? ` · ${stat.total}位` : ''),
+        section: item,
       });
     }
   }
@@ -383,9 +390,76 @@ function getPlot(rowIndex: number, colIndex: number): CemeteryPlot | null {
   return plotMap.value.get(`${rowIndex}-${colIndex}`) ?? null;
 }
 
+// ---------------------------------------------------------------- 父级概览（下级瓦片）
+
+function collectDescendantIds(section: CemeterySection): Set<string> {
+  const ids = new Set<string>([section.id]);
+  const walk = (id: string) => {
+    for (const child of sections.value) {
+      if (child.parentId === id) {
+        ids.add(child.id);
+        walk(child.id);
+      }
+    }
+  };
+  walk(section.id);
+  return ids;
+}
+
+interface SectionTile {
+  allUnbuilt: boolean;
+  built: number;
+  hasIdle: boolean;
+  idle: number;
+  section: CemeterySection;
+  sold: number;
+  total: number;
+}
+
+/** 选中非叶子墓区时：下级墓区瓦片（名称 + 可售 + 销售环） */
+const childTiles = computed<SectionTile[]>(() => {
+  const parent = selectedSection.value;
+  if (!parent) return [];
+  const children = sections.value.filter((s) => s.parentId === parent.id);
+  if (children.length === 0) return [];
+  return children.map((child) => {
+    const ids = collectDescendantIds(child);
+    const own = parkPlots.value.filter((p) => ids.has(p.sectionId));
+    const built = own.filter((p) => p.buildStatus === 'built').length;
+    const idle = own.filter(
+      (p) => p.buildStatus === 'built' && p.saleStatus === 'idle',
+    ).length;
+    const sold = own.filter(
+      (p) =>
+        p.saleStatus === 'reserved' ||
+        p.saleStatus === 'sold' ||
+        p.saleStatus === 'occupied',
+    ).length;
+    return {
+      section: child,
+      total: own.length,
+      built,
+      idle,
+      sold,
+      hasIdle: idle > 0,
+      allUnbuilt: own.length > 0 && built === 0,
+    };
+  });
+});
+
+/** 当前选中范围（叶子=本区 / 组=子树）的格位集合 */
+const currentScopePlots = computed<CemeteryPlot[]>(() => {
+  const section = selectedSection.value;
+  if (!section) return [];
+  const hasChildren = sections.value.some((i) => i.parentId === section.id);
+  if (!hasChildren) return plots.value;
+  const ids = collectDescendantIds(section);
+  return parkPlots.value.filter((p) => ids.has(p.sectionId));
+});
+
 const legendCounts = computed(() => {
   const counts: Record<string, number> = {};
-  for (const item of plots.value) {
+  for (const item of currentScopePlots.value) {
     const key = cellKey(item);
     counts[key] = (counts[key] ?? 0) + 1;
   }
@@ -452,17 +526,69 @@ function fitZoom() {
   const vp = viewportEl.value;
   const canvas = vp?.querySelector('.map-canvas') as HTMLElement | null;
   if (!vp || !canvas) return;
-  const target = (vp.clientWidth - 28) / canvas.offsetWidth;
+  const rect = canvas.getBoundingClientRect();
+  const layoutW = rect.width / scale.value;
+  const target = (vp.clientWidth - 28) / layoutW;
   scale.value = Math.min(2.5, Math.max(0.4, Math.round(target * 100) / 100));
 }
 
-function onWheel(e: WheelEvent) {
-  const factor = e.deltaY < 0 ? 1.1 : 0.9;
-  scale.value = Math.min(
-    2.5,
-    Math.max(0.4, Math.round(scale.value * factor * 100) / 100),
-  );
+interface PanState {
+  active: boolean;
+  sl: number;
+  st: number;
+  x: number;
+  y: number;
 }
+
+let panState: null | PanState = null;
+let suppressClick = false;
+
+function onViewportMouseDown(e: MouseEvent) {
+  if (e.button !== 0) return;
+  const target = e.target as HTMLElement;
+  // 交互控件不参与拖拽（格位/瓦片均可拖拽平移，原地点击仍是选中）
+  if (target.closest('button, input, textarea, select')) {
+    return;
+  }
+  const vp = viewportEl.value;
+  if (!vp) return;
+  panState = {
+    x: e.clientX,
+    y: e.clientY,
+    sl: vp.scrollLeft,
+    st: vp.scrollTop,
+    active: false,
+  };
+  const move = (ev: MouseEvent) => {
+    if (!panState || !vp) return;
+    const dx = ev.clientX - panState.x;
+    const dy = ev.clientY - panState.y;
+    if (!panState.active && Math.hypot(dx, dy) > 5) {
+      panState.active = true;
+      vp.classList.add('panning');
+    }
+    if (panState.active) {
+      vp.scrollLeft = panState.sl - dx;
+      vp.scrollTop = panState.st - dy;
+    }
+  };
+  const up = () => {
+    window.removeEventListener('mousemove', move);
+    window.removeEventListener('mouseup', up);
+    if (panState?.active) {
+      suppressClick = true;
+      setTimeout(() => {
+        suppressClick = false;
+      }, 0);
+      vp.classList.remove('panning');
+    }
+    panState = null;
+  };
+  window.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', up);
+}
+
+// ---------------------------------------------------------------- 缩放与价格牌
 
 const showPrice = ref(false);
 /** 缩放过小时自动隐藏碑下价格牌，避免密集重叠 */
@@ -470,95 +596,28 @@ const showPriceEffective = computed(
   () => showPrice.value && scale.value >= 0.7,
 );
 
-// ---------------------------------------------------------------- 全局搜索定位
+/** 尺寸补偿层：transform 不影响布局，需要本层撑起滚动区 */
+const canvasEl = ref<HTMLElement | null>(null);
+const scalerStyle = computed(() => {
+  const el = canvasEl.value;
+  const w = el ? Math.ceil(el.offsetWidth) : 1200;
+  const h = el ? Math.ceil(el.offsetHeight) : 700;
+  return {
+    width: `${Math.ceil(w * scale.value)}px`,
+    height: `${Math.ceil(h * scale.value)}px`,
+  };
+});
 
-const flashCode = ref('');
-let flashTimer: null | ReturnType<typeof setTimeout> = null;
-
-interface SearchItem {
-  label: string;
-  value: string;
+function measureCanvas() {
+  const el = canvasEl.value;
+  if (el) {
+    // 触发依赖收集：布局尺寸变化时重算 scaler
+    void el.offsetWidth;
+  }
 }
 
-/**
- * 搜索候选池：格位编号（任意墓区）+ 全部客户（来自客户管理）。
- * 有销售单的客户定位到其格位；无单客户点击给出明确提示。
- */
-const searchPool = computed<SearchItem[]>(() => {
-  const items: SearchItem[] = [];
-  for (const plot of parkPlots.value) {
-    items.push({
-      value: plot.id,
-      label: `格位 ${plot.code}（${plot.row}排${plot.col}号）· ${cellColor(plot).label}`,
-    });
-  }
-  const saleByCustomer = new Map<string, CemeterySale>();
-  for (const sale of saleList.value) {
-    if (!sale.plotId || sale.status === 'refunded') continue;
-    if (!saleByCustomer.has(sale.customerId)) {
-      saleByCustomer.set(sale.customerId, sale);
-    }
-  }
-  for (const customer of customers.value) {
-    const sale = saleByCustomer.get(customer.id);
-    if (sale?.plotId) {
-      items.push({
-        value: sale.plotId,
-        label: `${customer.name}（${customer.phone}）· ${sale.plotCode} · ${sale.status === 'signed' ? '已签约' : '已预订'}`,
-      });
-    } else {
-      items.push({
-        value: `customer:${customer.id}`,
-        label: `${customer.name}（${customer.phone}）· 暂无关联格位`,
-      });
-    }
-  }
-  return items;
-});
-
-function onSearchPick(value: string) {
-  if (value.startsWith('customer:')) {
-    message.info('该客户暂无关联格位，可在「销售管理」为其预订');
-    return;
-  }
-  const plot = parkPlots.value.find((p) => p.id === value);
-  if (!plot) return;
-  const target = sections.value.find((s) => s.id === plot.sectionId);
-  if (target && target.id !== selectedSection.value?.id) {
-    void selectSection(target);
-  }
-  flashCode.value = plot.code;
-  if (flashTimer) {
-    clearTimeout(flashTimer);
-  }
-  flashTimer = setTimeout(() => {
-    flashCode.value = '';
-  }, 3600);
-  void nextTick(() => {
-    openDetail(plot);
-  });
-}
-
-// ---------------------------------------------------------------- 业务动作
-
-const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
-  connectedComponent: PlotDetailDrawer,
-});
-
-const [CreateSaleModal, saleCreateModalApi] = useVbenModal({
-  connectedComponent: SaleCreateModal,
-});
-const [SignSaleModal, saleSignModalApi] = useVbenModal({
-  connectedComponent: SaleSignModal,
-});
-const [PaySaleModal, salePaymentModalApi] = useVbenModal({
-  connectedComponent: SalePaymentModal,
-});
-const [BuryModal, burialModalApi] = useVbenModal({
-  connectedComponent: BurialCreateModal,
-});
-const [RepairModal, repairModalApi] = useVbenModal({
-  connectedComponent: AfterSaleFormModal,
+watch([scale, viewMode, selectedSection, coordinateMode], () => {
+  void nextTick(measureCanvas);
 });
 
 async function refreshAfterAction() {
@@ -575,7 +634,9 @@ async function refreshAfterAction() {
   }
 }
 
-//* * 按动作键直发业务（hover 卡 / 迷你动作条 / 抽屉共用） */
+// ---------------------------------------------------------------- 业务动作
+
+/** 按动作键直发业务（hover 卡 / 迷你动作条 / 抽屉共用） */
 function runAction(key: string, plot: CemeteryPlot, sale?: CemeterySale) {
   switch (key) {
     case 'create-sale': {
@@ -654,6 +715,167 @@ function runPlotAction(plot: CemeteryPlot) {
   runAction(action.key, plot, saleOfPlot(plot.id));
 }
 
+const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
+  connectedComponent: PlotDetailDrawer,
+});
+
+const [CreateSaleModal, saleCreateModalApi] = useVbenModal({
+  connectedComponent: SaleCreateModal,
+});
+const [SignSaleModal, saleSignModalApi] = useVbenModal({
+  connectedComponent: SaleSignModal,
+});
+const [PaySaleModal, salePaymentModalApi] = useVbenModal({
+  connectedComponent: SalePaymentModal,
+});
+const [BuryModal, burialModalApi] = useVbenModal({
+  connectedComponent: BurialCreateModal,
+});
+const [RepairModal, repairModalApi] = useVbenModal({
+  connectedComponent: AfterSaleFormModal,
+});
+
+function onWheel(e: WheelEvent) {
+  const vp = viewportEl.value;
+  if (!vp) return;
+  const old = scale.value;
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  const next = Math.min(
+    2.5,
+    Math.max(0.4, Math.round(old * factor * 100) / 100),
+  );
+  if (next === old) return;
+  scale.value = next;
+  // 按比例平移滚动位置，近似保持光标下的内容
+  const ratio = next / old;
+  vp.scrollLeft = Math.round(vp.scrollLeft * ratio);
+  vp.scrollTop = Math.round(vp.scrollTop * ratio);
+}
+
+// ---------------------------------------------------------------- 全局搜索定位
+
+const flashCode = ref('');
+let flashTimer: null | ReturnType<typeof setTimeout> = null;
+
+interface SearchItem {
+  label: string;
+  value: string;
+}
+
+/**
+ * 搜索候选池：格位编号（任意墓区）+ 全部客户（来自客户管理）。
+ * 有销售单的客户定位到其格位；无单客户点击给出明确提示。
+ */
+const searchPool = computed<SearchItem[]>(() => {
+  const items: SearchItem[] = [];
+  for (const plot of parkPlots.value) {
+    items.push({
+      value: plot.id,
+      label: `格位 ${plot.code}（${plot.row}排${plot.col}号）· ${cellColor(plot).label}`,
+    });
+  }
+  const saleByCustomer = new Map<string, CemeterySale>();
+  for (const sale of saleList.value) {
+    if (!sale.plotId || sale.status === 'refunded') continue;
+    if (!saleByCustomer.has(sale.customerId)) {
+      saleByCustomer.set(sale.customerId, sale);
+    }
+  }
+  for (const customer of customers.value) {
+    const sale = saleByCustomer.get(customer.id);
+    if (sale?.plotId) {
+      items.push({
+        value: sale.plotId,
+        label: `${customer.name}（${customer.phone}）· ${sale.plotCode} · ${sale.status === 'signed' ? '已签约' : '已预订'}`,
+      });
+    } else {
+      items.push({
+        value: `customer:${customer.id}`,
+        label: `${customer.name}（${customer.phone}）· 暂无关联格位`,
+      });
+    }
+  }
+  return items;
+});
+
+function onSearchPick(value: string) {
+  if (value.startsWith('customer:')) {
+    message.info('该客户暂无关联格位，可在「销售管理」为其预订');
+    return;
+  }
+  const plot = parkPlots.value.find((p) => p.id === value);
+  if (!plot) return;
+  const target = sections.value.find((s) => s.id === plot.sectionId);
+  if (target && target.id !== selectedSection.value?.id) {
+    void selectSection(target);
+  }
+  flashCode.value = plot.code;
+  if (flashTimer) {
+    clearTimeout(flashTimer);
+  }
+  flashTimer = setTimeout(() => {
+    flashCode.value = '';
+  }, 3600);
+  void nextTick(() => {
+    openDetail(plot);
+  });
+}
+
+// ---------------------------------------------------------------- 触摸平移
+
+let touchStart: null | {
+  active: boolean;
+  sl: number;
+  st: number;
+  x: number;
+  y: number;
+} = null;
+
+function onTouchStart(e: TouchEvent) {
+  if (e.touches.length !== 1) return;
+  const vp = viewportEl.value;
+  if (!vp) return;
+  const t = e.touches[0];
+  if (!t) return;
+  touchStart = {
+    x: t.clientX,
+    y: t.clientY,
+    sl: vp.scrollLeft,
+    st: vp.scrollTop,
+    active: false,
+  };
+}
+
+function onTouchMove(e: TouchEvent) {
+  if (!touchStart) return;
+  const vp = viewportEl.value;
+  if (!vp) return;
+  const t = e.touches[0];
+  if (!t) return;
+  const dx = t.clientX - touchStart.x;
+  const dy = t.clientY - touchStart.y;
+  if (!touchStart.active && Math.hypot(dx, dy) > 5) {
+    touchStart.active = true;
+  }
+  if (touchStart.active) {
+    e.preventDefault();
+    vp.scrollLeft = touchStart.sl - dx;
+    vp.scrollTop = touchStart.st - dy;
+  }
+}
+
+function onTouchEnd() {
+  touchStart = null;
+}
+
+function onViewportClickCapture(e: MouseEvent) {
+  if (suppressClick) {
+    e.stopPropagation();
+    e.preventDefault();
+    suppressClick = false;
+  }
+}
+
 function openDetail(plot: CemeteryPlot) {
   selectedPlotId.value = plot.id;
   detailDrawerApi.setData({
@@ -679,20 +901,6 @@ const selectedPlot = computed(
 );
 
 // ---------------------------------------------------------------- 数据加载
-
-function firstLeafOption(options: TreeOption[]): null | TreeOption {
-  for (const option of options) {
-    if (option.children?.length) {
-      const found = firstLeafOption(option.children as TreeOption[]);
-      if (found) {
-        return found;
-      }
-    } else {
-      return option;
-    }
-  }
-  return null;
-}
 
 async function loadAll() {
   loading.value = true;
@@ -729,11 +937,13 @@ async function loadAll() {
       await selectSection(wanted);
       return;
     }
-    const leaf = firstLeafOption(treeOptions.value) as
-      | null
-      | (TreeOption & { section: CemeterySection });
-    if (leaf) {
-      await selectSection(leaf.section);
+    // 默认选第一个一级墓区：打开即园区总览（下级瓦片），逐级钻取
+    const root = sectionList.find(
+      (sect) =>
+        !sect.parentId || !sectionList.some((i) => i.id === sect.parentId),
+    );
+    if (root) {
+      await selectSection(root);
     }
   } finally {
     loading.value = false;
@@ -742,8 +952,21 @@ async function loadAll() {
 
 async function selectSection(section: CemeterySection) {
   selectedSection.value = section;
+  rowFocus.value = null;
   // 从整园缓存中过滤当前墓区（避免切换墓区时重复请求）
   plots.value = parkPlots.value.filter((item) => item.sectionId === section.id);
+}
+
+// ---------------------------------------------------------------- 下级瓦片渲染
+
+function ringDash(ratio: number, r: number) {
+  const c = 2 * Math.PI * r;
+  return `${(c * ratio) / 100} ${c}`;
+}
+
+function soldRatioOf(tile: SectionTile) {
+  const built = Math.max(tile.built, 1);
+  return Math.min(100, Math.round((tile.sold / built) * 100));
 }
 
 function onTreeSelect(keys: (number | string)[]) {
@@ -755,10 +978,7 @@ function onTreeSelect(keys: (number | string)[]) {
   if (!node) {
     return;
   }
-  const isLeaf = !sections.value.some((item) => item.parentId === node.id);
-  if (!isLeaf) {
-    return;
-  }
+  // 组节点也允许选中：地图显示下级瓦片概览
   void selectSection(node);
 }
 
@@ -842,7 +1062,12 @@ const sectionPathMap = computed(() => {
       <section class="pm-main">
         <div class="pm-toolbar">
           <NBreadcrumb>
-            <NBreadcrumbItem v-for="(c, i) in crumbs" :key="`${c.label}-${i}`">
+            <NBreadcrumbItem
+              v-for="(c, i) in crumbs"
+              :key="`${c.label}-${i}`"
+              :class="{ clickable: !!c.section }"
+              @click="c.section && selectSection(c.section)"
+            >
               <span class="pm-crumb">
                 {{ c.label }}
                 <em v-if="c.ratio !== undefined" class="pm-crumb-ratio">
@@ -875,120 +1100,192 @@ const sectionPathMap = computed(() => {
         </div>
 
         <div class="pm-stage">
-          <div ref="viewportEl" class="pm-viewport" @wheel.prevent="onWheel">
+          <div
+            ref="viewportEl"
+            class="pm-viewport"
+            @wheel.prevent="onWheel"
+            @mousedown="onViewportMouseDown"
+            @touchstart.prevent="onTouchStart"
+            @touchmove.prevent="onTouchMove"
+            @touchend="onTouchEnd"
+            @click.capture="onViewportClickCapture"
+          >
             <NSpin :show="loading">
-              <!-- 坐标布局模式（不规则排布，如弧形生态葬） -->
-              <div
-                v-if="selectedSection && coordinateMode && coordExtent"
-                class="map-canvas"
-                :style="{
-                  transform: `scale(${scale})`,
-                  width: `${coordExtent.width * COORD_SCALE + 48}px`,
-                  height: `${coordExtent.height * COORD_SCALE + 48}px`,
-                }"
-              >
-                <PlotMarker
-                  v-for="plot in plots"
-                  :key="plot.id"
-                  :applicant="applicantMap.get(plot.id)"
-                  :dimmed="isDimmedCoord(plot)"
-                  :flash="flashCode === plot.code"
-                  :plot="plot"
-                  :plot-type-name="plotTypeMap.get(plot.typeId) ?? '-'"
-                  :position-style="coordPositionStyle(plot)"
-                  :rotate="plot.rotation ?? 0"
-                  :section-path="sectionPathMap.get(plot.sectionId) ?? ''"
-                  :selected="selectedPlotId === plot.id"
-                  :show-price="viewMode === 'icon' && showPriceEffective"
-                  view-mode="icon"
-                  @action="runPlotAction(plot)"
-                  @click="openDetail(plot)"
-                />
-              </div>
-              <!-- 行列网格模式 -->
-              <div
-                v-else-if="selectedSection && maxRow > 0"
-                class="map-canvas"
-                :style="{ transform: `scale(${scale})` }"
-              >
-                <div class="map-row">
-                  <div class="row-ruler"></div>
-                  <div
-                    v-for="colIndex in maxCol"
-                    :key="`col-${colIndex}`"
-                    class="col-ruler"
-                  >
-                    {{ colIndex }}
-                  </div>
-                </div>
+              <!-- 尺寸补偿层：transform 缩放不影响布局，由本层撑起滚动区 -->
+              <div class="map-scaler" :style="scalerStyle">
+                <!-- 父级概览：下级墓区瓦片（未到底层时展示） -->
                 <div
-                  v-for="(band, bandIndex) in rowBands"
-                  :key="`band-${bandIndex}`"
-                  class="map-band"
-                  :class="{ 'map-band--road': bandIndex > 0 }"
+                  v-if="childTiles.length > 0"
+                  ref="canvasEl"
+                  class="sec-tiles"
+                  :style="{ transform: `scale(${scale})` }"
                 >
                   <div
-                    v-for="rowIndex in band"
-                    :key="`row-${rowIndex}`"
-                    class="map-row"
+                    v-for="t in childTiles"
+                    :key="t.section.id"
+                    class="sec-tile"
+                    :class="{
+                      'sec-tile--gray': !t.hasIdle,
+                      'sec-tile--empty': t.total === 0,
+                    }"
+                    @click="selectSection(t.section)"
                   >
-                    <div
-                      class="row-ruler"
-                      :class="{
-                        'row-ruler--active': rowFocus?.row === rowIndex,
-                      }"
-                      :title="`只看第 ${rowIndex} 排`"
-                      @click="toggleRowFocus(rowIndex)"
-                    >
-                      {{ rowIndex }} 排
-                    </div>
-                    <template
-                      v-for="colIndex in maxCol"
-                      :key="`${rowIndex}-${colIndex}`"
-                    >
-                      <PlotMarker
-                        v-if="getPlot(rowIndex, colIndex)"
-                        :applicant="
-                          applicantMap.get(
-                            getPlot(rowIndex, colIndex)?.id ?? '',
-                          )
-                        "
-                        :dimmed="isDimmed(rowIndex, colIndex)"
-                        :flash="flashCode === getPlot(rowIndex, colIndex)?.code"
-                        :plot="getPlot(rowIndex, colIndex) as CemeteryPlot"
-                        :plot-type-name="
-                          plotTypeMap.get(
-                            getPlot(rowIndex, colIndex)?.typeId ?? '',
-                          ) ?? '-'
-                        "
-                        :section-path="
-                          sectionPathMap.get(
-                            getPlot(rowIndex, colIndex)?.sectionId ?? '',
-                          ) ?? ''
-                        "
-                        :selected="
-                          selectedPlotId === getPlot(rowIndex, colIndex)?.id
-                        "
-                        :show-price="viewMode === 'icon' && showPriceEffective"
-                        :view-mode="viewMode"
-                        @action="
-                          runPlotAction(
-                            getPlot(rowIndex, colIndex) as CemeteryPlot,
-                          )
-                        "
-                        @click="
-                          openDetail(
-                            getPlot(rowIndex, colIndex) as CemeteryPlot,
-                          )
-                        "
+                    <div class="sec-tile-name">{{ t.section.name }}</div>
+                    <svg class="sec-tile-ring" viewBox="0 0 48 48">
+                      <circle
+                        cx="24"
+                        cy="24"
+                        fill="none"
+                        r="20"
+                        stroke="#c9ced4"
+                        stroke-width="4"
                       />
-                      <div v-else class="plot-slot plot-slot--empty"></div>
-                    </template>
+                      <circle
+                        cx="24"
+                        cy="24"
+                        fill="none"
+                        r="20"
+                        stroke="#e64980"
+                        stroke-linecap="round"
+                        stroke-width="4"
+                        transform="rotate(-90 24 24)"
+                        :stroke-dasharray="ringDash(soldRatioOf(t), 20)"
+                      />
+                      <text
+                        fill="#1971c2"
+                        font-size="13"
+                        font-weight="700"
+                        text-anchor="middle"
+                        x="24"
+                        y="29"
+                      >
+                        {{ t.idle }}
+                      </text>
+                    </svg>
+                    <div class="sec-tile-meta">
+                      可售 {{ t.idle }} / 已售 {{ t.sold }} / 总 {{ t.total }}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div v-else class="pm-placeholder">
-                请在左侧选择最末级墓区查看格位
+                <!-- 坐标布局模式（不规则排布，如弧形生态葬） -->
+                <div
+                  v-else-if="selectedSection && coordinateMode && coordExtent"
+                  ref="canvasEl"
+                  class="map-canvas"
+                  :style="{
+                    transform: `scale(${scale})`,
+                    width: `${coordExtent.width * COORD_SCALE + 48}px`,
+                    height: `${coordExtent.height * COORD_SCALE + 48}px`,
+                  }"
+                >
+                  <PlotMarker
+                    v-for="plot in plots"
+                    :key="plot.id"
+                    :applicant="applicantMap.get(plot.id)"
+                    :dimmed="isDimmedCoord(plot)"
+                    :flash="flashCode === plot.code"
+                    :plot="plot"
+                    :plot-type-name="plotTypeMap.get(plot.typeId) ?? '-'"
+                    :position-style="coordPositionStyle(plot)"
+                    :rotate="plot.rotation ?? 0"
+                    :section-path="sectionPathMap.get(plot.sectionId) ?? ''"
+                    :selected="selectedPlotId === plot.id"
+                    :show-price="viewMode === 'icon' && showPriceEffective"
+                    view-mode="icon"
+                    @action="runPlotAction(plot)"
+                    @click="openDetail(plot)"
+                  />
+                </div>
+                <!-- 行列网格模式 -->
+                <div
+                  v-else-if="selectedSection && maxRow > 0"
+                  ref="canvasEl"
+                  class="map-canvas"
+                  :style="{ transform: `scale(${scale})` }"
+                >
+                  <div class="map-row">
+                    <div class="row-ruler"></div>
+                    <div
+                      v-for="colIndex in maxCol"
+                      :key="`col-${colIndex}`"
+                      class="col-ruler"
+                    >
+                      {{ colIndex }}
+                    </div>
+                  </div>
+                  <div
+                    v-for="(band, bandIndex) in rowBands"
+                    :key="`band-${bandIndex}`"
+                    class="map-band"
+                    :class="{ 'map-band--road': bandIndex > 0 }"
+                  >
+                    <div
+                      v-for="rowIndex in band"
+                      :key="`row-${rowIndex}`"
+                      class="map-row"
+                    >
+                      <div
+                        class="row-ruler"
+                        :class="{
+                          'row-ruler--active': rowFocus?.row === rowIndex,
+                        }"
+                        :title="`只看第 ${rowIndex} 排`"
+                        @click="toggleRowFocus(rowIndex)"
+                      >
+                        {{ rowIndex }} 排
+                      </div>
+                      <template
+                        v-for="colIndex in maxCol"
+                        :key="`${rowIndex}-${colIndex}`"
+                      >
+                        <PlotMarker
+                          v-if="getPlot(rowIndex, colIndex)"
+                          :applicant="
+                            applicantMap.get(
+                              getPlot(rowIndex, colIndex)?.id ?? '',
+                            )
+                          "
+                          :dimmed="isDimmed(rowIndex, colIndex)"
+                          :flash="
+                            flashCode === getPlot(rowIndex, colIndex)?.code
+                          "
+                          :plot="getPlot(rowIndex, colIndex) as CemeteryPlot"
+                          :plot-type-name="
+                            plotTypeMap.get(
+                              getPlot(rowIndex, colIndex)?.typeId ?? '',
+                            ) ?? '-'
+                          "
+                          :section-path="
+                            sectionPathMap.get(
+                              getPlot(rowIndex, colIndex)?.sectionId ?? '',
+                            ) ?? ''
+                          "
+                          :selected="
+                            selectedPlotId === getPlot(rowIndex, colIndex)?.id
+                          "
+                          :show-price="
+                            viewMode === 'icon' && showPriceEffective
+                          "
+                          :view-mode="viewMode"
+                          @action="
+                            runPlotAction(
+                              getPlot(rowIndex, colIndex) as CemeteryPlot,
+                            )
+                          "
+                          @click="
+                            openDetail(
+                              getPlot(rowIndex, colIndex) as CemeteryPlot,
+                            )
+                          "
+                        />
+                        <div v-else class="plot-slot plot-slot--empty"></div>
+                      </template>
+                    </div>
+                  </div>
+                </div>
+                <div v-else class="pm-placeholder">
+                  该墓区暂无格位与下级内容
+                </div>
               </div>
             </NSpin>
           </div>
@@ -1173,6 +1470,14 @@ const sectionPathMap = computed(() => {
   font-size: 13px;
 }
 
+.pm-crumb.clickable {
+  cursor: pointer;
+}
+
+.pm-crumb.clickable:hover :deep(.pm-crumb-text) {
+  color: #18a058;
+}
+
 .pm-crumb-ratio {
   padding: 1px 7px;
   font-size: 11px;
@@ -1204,6 +1509,16 @@ const sectionPathMap = computed(() => {
   position: absolute;
   inset: 0;
   overflow: auto;
+  cursor: grab;
+  scrollbar-width: none;
+}
+
+.pm-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.pm-viewport.panning {
+  cursor: grabbing;
 }
 
 .map-canvas {
@@ -1217,6 +1532,63 @@ const sectionPathMap = computed(() => {
       100%,
     #fbfcfa;
   transform-origin: top left;
+}
+
+/* ---- 父级概览瓦片 ---- */
+.sec-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 16px;
+  padding: 10px;
+}
+
+.sec-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  min-height: 170px;
+  padding: 16px;
+  cursor: pointer;
+  background: #dbeefc;
+  border: 2px dashed rgb(255 255 255 / 95%);
+  border-radius: 6px;
+  transition:
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.sec-tile:hover {
+  box-shadow: 0 10px 24px rgb(9 42 20 / 16%);
+  transform: translateY(-3px);
+}
+
+.sec-tile--gray {
+  background: #e9e9e9;
+}
+
+.sec-tile--empty {
+  cursor: default;
+  background: transparent;
+  border-color: #c9ced4;
+}
+
+.sec-tile-name {
+  font-size: 20px;
+  font-weight: 600;
+  color: #212529;
+}
+
+.sec-tile-ring {
+  width: 44px;
+  height: 44px;
+}
+
+.sec-tile-meta {
+  font-size: 11px;
+  color: #868e96;
 }
 
 .pm-placeholder {
