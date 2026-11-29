@@ -9,7 +9,7 @@ import type {
 } from '#/api/cemetery/types';
 
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { Page, useVbenDrawer } from '@vben/common-ui';
 
@@ -50,9 +50,14 @@ const BAND_SIZE = 4; // 每 4 排之间留一条园区通道
 
 const store = useCemeteryStore();
 const router = useRouter();
+const route = useRoute();
 
 function goParkView() {
   void router.push('/cemetery/park-view');
+}
+
+function goSandbox() {
+  void router.push('/cemetery/sandbox');
 }
 
 const loading = ref(false);
@@ -333,9 +338,18 @@ async function loadAll() {
     parkPlots.value = plotList;
     stats.value = statsData;
     plotTypes.value = typeList;
-    // 自动选中第一个叶子墓区
+    // 沙盘/卡片墙跳转携带 ?section=编码 时预选指定墓区，否则选第一个叶子
     selectedSection.value = null;
     plots.value = [];
+    const wantedCode = route.query.section;
+    const wanted =
+      typeof wantedCode === 'string' && wantedCode
+        ? sectionList.find((s) => s.code === wantedCode)
+        : undefined;
+    if (wanted) {
+      await selectSection(wanted);
+      return;
+    }
     const leaf = firstLeafOption(treeOptions.value) as
       | null
       | (TreeOption & { section: CemeterySection });
@@ -483,7 +497,10 @@ watch(
           </template>
           <template #header-extra>
             <div class="flex items-center gap-2">
-              <NButton size="small" type="primary" @click="goParkView">
+              <NButton size="small" type="primary" @click="goSandbox">
+                数字沙盘
+              </NButton>
+              <NButton size="small" secondary @click="goParkView">
                 3D 导览
               </NButton>
               <NRadioGroup v-model:value="viewMode" size="small">

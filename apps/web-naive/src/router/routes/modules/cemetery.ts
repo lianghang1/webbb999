@@ -22,6 +22,15 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'CemeterySandbox',
+        path: 'sandbox',
+        component: () => import('#/views/cemetery/sandbox/index.vue'),
+        meta: {
+          icon: 'lucide:radar',
+          title: $t('cemetery.sandbox'),
+        },
+      },
+      {
         name: 'CemeteryParkView',
         path: 'park-view',
         component: () => import('#/views/cemetery/park-view/index.vue'),
