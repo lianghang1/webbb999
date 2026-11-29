@@ -10,5 +10,6 @@
   "sales": "销售管理",
   "deceased": "逝者档案",
   "burials": "安葬管理",
-  "afterSales": "售后管理"
+  "afterSales": "售后管理",
+  "maintenanceFees": "维护费管理"
 }

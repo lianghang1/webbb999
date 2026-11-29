@@ -374,12 +374,39 @@ export const AFTER_SALE_TYPE: Record<AfterSaleType, string> = {
 export interface CemeteryMaintenanceFee {
   amount: number;
   cycleYears: number;
+  /** 缴费到期日 = 缴纳时间 + 管理周期 */
+  dueSoon?: boolean;
+  expireAt?: string;
   id: string;
   method: string;
   orderId?: string;
   paidAt: string;
+  parkId?: string;
+  plotCode?: string;
   plotId: string;
   receiptNo: string;
+}
+
+export function getMaintenanceFeeListApi(params: {
+  keyword?: string;
+  parkId?: string;
+}) {
+  return requestClient.get<CemeteryMaintenanceFee[]>(
+    '/mock/cemetery/maintenance-fees/list',
+    { params },
+  );
+}
+
+export function createMaintenanceFeeApi(data: {
+  amount?: number;
+  cycleYears: number;
+  method?: string;
+  plotId: string;
+}) {
+  return requestClient.post<CemeteryMaintenanceFee>(
+    '/mock/cemetery/maintenance-fees',
+    data,
+  );
 }
 
 // ---------------------------------------------------------------- 格位全档案

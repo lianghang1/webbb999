@@ -111,6 +111,15 @@ const routes: RouteRecordRaw[] = [
           title: $t('cemetery.afterSales'),
         },
       },
+      {
+        name: 'CemeteryMaintenanceFees',
+        path: 'maintenance-fees',
+        component: () => import('#/views/cemetery/maintenance-fees/index.vue'),
+        meta: {
+          icon: 'lucide:coins',
+          title: $t('cemetery.maintenanceFees'),
+        },
+      },
     ],
   },
 ];
