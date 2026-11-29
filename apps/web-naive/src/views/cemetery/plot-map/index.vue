@@ -735,10 +735,7 @@ function doJumpSmart(raw: string) {
   message.warning('未找到匹配的排号、格位编码或申请人');
 }
 
-/** 筛选命中徽标：点击循环定位到下一个命中格位 */
-const hitCount = computed(() =>
-  statusFilterSet.value.size === 0 ? 0 : (filteredKeys.value?.size ?? 0),
-);
+/** 筛选横幅「定位下一个」：循环定位到下一个命中格位 */
 let hitCursor = 0;
 function jumpNextHit() {
   const keys = filteredKeys.value;
