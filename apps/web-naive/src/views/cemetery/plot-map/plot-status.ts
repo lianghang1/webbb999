@@ -159,3 +159,26 @@ export function mainActionOf(
     }
   }
 }
+
+// ---------------------------------------------------------------- 朝向 / 穴数分组
+
+/** 朝向分组（供筛选与推荐）：按 rotation 度数归入东南西北 */
+export function orientationOf(
+  rotation?: number,
+): '东' | '北' | '南' | '西' | null {
+  if (rotation === undefined || rotation === null) {
+    return null;
+  }
+  const deg = ((rotation % 360) + 360) % 360;
+  if (deg >= 315 || deg < 45) return '北';
+  if (deg >= 45 && deg < 135) return '东';
+  if (deg >= 135 && deg < 225) return '南';
+  return '西';
+}
+
+/** 穴数分组：1 = 单穴，2 = 双穴，其余 = 多穴 */
+export function cryptGroupOf(cryptCount = 1): '单穴' | '双穴' | '多穴' {
+  if (cryptCount === 1) return '单穴';
+  if (cryptCount === 2) return '双穴';
+  return '多穴';
+}

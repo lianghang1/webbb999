@@ -22,6 +22,7 @@ const props = withDefaults(
     flash?: boolean;
     /** 层级路径（园区 › 组 › 墓区），来自父级缓存 */
     sectionPath?: string;
+    deceasedInfo?: string;
     plot: CemeteryPlot;
     plotTypeName?: string;
     /** 坐标布局模式的附加定位样式 */
@@ -37,6 +38,7 @@ const props = withDefaults(
   }>(),
   {
     applicant: '',
+    deceasedInfo: '',
     dimmed: false,
     flash: false,
     plotTypeName: '',
@@ -143,6 +145,11 @@ const priceText = computed(() =>
         <span v-if="areaText" class="hc-tag">{{ areaText }}</span>
         <span v-if="orientationText" class="hc-tag">{{ orientationText }}</span>
         <span v-if="perCryptPrice" class="hc-tag">{{ perCryptPrice }}</span>
+      </div>
+
+      <div v-if="deceasedInfo" class="hc-line">
+        <span class="hc-k">使用人</span>
+        <span class="hc-v">{{ deceasedInfo }}</span>
       </div>
 
       <div v-if="applicant" class="hc-line">

@@ -3,7 +3,11 @@ import { useVbenModal } from '@vben/common-ui';
 
 import { useVbenForm } from '#/adapter/form';
 import { message } from '#/adapter/naive';
-import { createSaleApi, getCustomerListApi } from '#/api/cemetery/biz';
+import {
+  createCustomerApi,
+  createSaleApi,
+  getCustomerListApi,
+} from '#/api/cemetery/biz';
 import { getPlotListApi } from '#/api/cemetery/plot';
 import { useCemeteryStore } from '#/store';
 
@@ -15,14 +19,31 @@ interface ModalData {
   plotId?: string;
 }
 
+const NEW_CUSTOMER = '__new__';
+
 const store = useCemeteryStore();
 
 const [Form, formApi] = useVbenForm({
   commonConfig: { componentProps: { class: 'w-full' } },
   handleSubmit: async (values) => {
     const data = modalApi.getData();
+    // 快速建档：选择「新建客户」时先创建客户再下单
+    let customerId = values.customerId;
+    if (customerId === NEW_CUSTOMER) {
+      if (!values.quickName || !values.quickPhone) {
+        message.warning('请填写新客户的姓名与手机号');
+        return;
+      }
+      const customer = await createCustomerApi({
+        name: String(values.quickName),
+        phone: String(values.quickPhone),
+      } as never);
+      customerId = customer.id;
+      message.success(`已建档：${customer.name}`);
+    }
     const order = await createSaleApi({
       ...values,
+      customerId,
       parkId: store.currentParkId,
     } as never);
     message.success(`预订成功，单号 ${order.orderNo}`);
@@ -43,6 +64,26 @@ const [Form, formApi] = useVbenForm({
       fieldName: 'customerId',
       label: '购买人',
       rules: 'required',
+    },
+    {
+      component: 'Input',
+      componentProps: { placeholder: '新客户姓名' },
+      dependencies: {
+        show: (values) => values.customerId === NEW_CUSTOMER,
+        triggerFields: ['customerId'],
+      },
+      fieldName: 'quickName',
+      label: '客户姓名',
+    },
+    {
+      component: 'Input',
+      componentProps: { placeholder: '新客户手机号' },
+      dependencies: {
+        show: (values) => values.customerId === NEW_CUSTOMER,
+        triggerFields: ['customerId'],
+      },
+      fieldName: 'quickPhone',
+      label: '手机号',
     },
     {
       component: 'InputNumber',
@@ -86,19 +127,25 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
       },
       {
         componentProps: {
-          options: customers.map((c) => ({
-            label: `${c.name}（${c.phone}）`,
-            value: c.id,
-          })),
-          placeholder: '请选择客户',
+          options: [
+            { label: '＋ 新建客户…', value: NEW_CUSTOMER },
+            ...customers.map((c) => ({
+              label: `${c.name}（${c.phone}）`,
+              value: c.id,
+            })),
+          ],
+          placeholder: '请选择客户（可快速新建）',
         },
         fieldName: 'customerId',
       },
     ]);
     const preselect = modalApi.getData()?.plotId;
     await formApi.setValues({
+      customerId: undefined,
       deposit: undefined,
       plotId: preselect ?? undefined,
+      quickName: undefined,
+      quickPhone: undefined,
     });
   },
 });
