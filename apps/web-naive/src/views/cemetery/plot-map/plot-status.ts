@@ -128,3 +128,34 @@ export function priceTier(price?: number): null | PriceTier {
   }
   return 'low';
 }
+
+// ---------------------------------------------------------------- 轻动作映射
+
+/** 格位在当前状态下的一步主操作（hover 卡 / 迷你动作条用） */
+export function mainActionOf(
+  plot: CemeteryPlot,
+): null | { key: string; label: string } {
+  if (plot.buildStatus !== 'built') {
+    return null;
+  }
+  switch (plot.saleStatus) {
+    case 'idle': {
+      return { key: 'create-sale', label: '登记预订' };
+    }
+    case 'reserved': {
+      return { key: 'sign', label: '去签约' };
+    }
+    case 'sold': {
+      return { key: 'bury', label: '登记安葬' };
+    }
+    case 'occupied': {
+      return { key: 'repair', label: '报修售后' };
+    }
+    case 'maintenance': {
+      return { key: 'release', label: '解除维护' };
+    }
+    default: {
+      return null;
+    }
+  }
+}

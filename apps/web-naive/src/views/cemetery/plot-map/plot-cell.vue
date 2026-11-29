@@ -6,19 +6,19 @@ import { computed } from 'vue';
 import { cellColor, priceWan } from './plot-status';
 
 /**
- * 格位图形组件（原创设计）：
- * - 图标模式：统一几何墓碑（拱顶碑身 + 碑顶圆章 + 刻字条 + 底座），
- *   填充色 = 流转状态，刻字条数量 = 穴数。
- * - 信息模式：状态柔和底块 + 编号 + 状态文案。
- * - 价格模式：状态柔和底块 + 价格（万元）+ 编号。
+ * 格位瓷片 v3：
+ * 64px 圆角瓷片，底色 = 状态色低透明，墓碑图标满色，编号内嵌底部。
+ * 三种视图：图标（碑+编号）/ 信息（编号+状态文案）/ 价格（价格+编号）。
  */
 const props = withDefaults(
   defineProps<{
     plot: CemeteryPlot;
-    /** 展示模式：图标（墓碑）/ 信息（状态文字）/ 价格 */
+    /** 选中态（档案抽屉正在查看） */
+    selected?: boolean;
+    /** 展示模式：图标（墓碑）/ 信息（状态文案）/ 价格 */
     viewMode?: 'icon' | 'info' | 'price';
   }>(),
-  { viewMode: 'icon' },
+  { selected: false, viewMode: 'icon' },
 );
 
 /** 状态 → 碑身填充色（自配色板，中饱和度保证白色刻字条可读） */
@@ -45,6 +45,17 @@ const fill = computed(() => FILL[cellKey.value] ?? '#adb5bd');
 const isUnbuilt = computed(() => cellKey.value === 'unbuilt');
 const statusColor = computed(() => cellColor(props.plot));
 
+/** 瓷片底 = 状态色低透明（未建保持透明虚线） */
+const tileStyle = computed(() => {
+  if (isUnbuilt.value) {
+    return {};
+  }
+  return {
+    background: `${fill.value}24`,
+    borderColor: `${fill.value}55`,
+  };
+});
+
 /** 刻字条数量 = 穴数（单穴 1 / 双穴 2 / 多穴 3） */
 const barCount = computed(() => {
   const n = Number(props.plot.cryptCount ?? 1);
@@ -60,55 +71,39 @@ const BAR_Y: Record<number, number[]> = {
   3: [13, 16.5, 20],
 };
 
-const priceText = computed(() => {
-  const wan = priceWan(props.plot.price);
-  return wan ?? '未定价';
-});
+const priceText = computed(() => priceWan(props.plot.price) ?? '未定价');
 </script>
 
 <template>
   <div
-    class="plot-cell"
-    :class="[
-      { 'plot-cell--unbuilt': isUnbuilt },
-      viewMode !== 'icon' ? 'plot-cell--block' : '',
-    ]"
-    :style="
-      viewMode !== 'icon' && !isUnbuilt
-        ? {
-            background: `${statusColor.bg}1f`,
-            borderColor: statusColor.bg,
-          }
-        : undefined
-    "
+    class="tile"
+    :class="{
+      'tile--unbuilt': isUnbuilt,
+      'tile--selected': selected,
+    }"
+    :style="tileStyle"
   >
     <!-- 未建：虚线空地 -->
-    <div v-if="isUnbuilt" class="unbuilt-box">
-      <span class="unbuilt-text">
-        {{ viewMode === 'price' ? '—' : '未建' }}
-      </span>
+    <div v-if="isUnbuilt" class="tile-empty">
+      <span>未建</span>
     </div>
 
-    <!-- 图标模式：统一几何墓碑图标 -->
+    <!-- 图标模式：几何墓碑 + 编号 -->
     <template v-else-if="viewMode === 'icon'">
-      <svg class="tombstone" viewBox="0 0 28 30">
-        <!-- 底座 -->
+      <svg class="tile-tomb" viewBox="0 0 28 30">
         <rect
-          fill="rgba(0,0,0,0.22)"
+          fill="rgba(0,0,0,0.18)"
           height="3"
           rx="1"
           width="20"
           x="4"
           y="26.5"
         />
-        <!-- 碑身（拱顶几何形） -->
         <path
           :fill="fill"
           d="M 7 26.5 L 7 9.5 Q 7 4 14 4 Q 21 4 21 9.5 L 21 26.5 Z"
         />
-        <!-- 碑顶圆章（装饰性雕章） -->
         <circle cx="14" cy="9.5" fill="rgba(255,255,255,0.45)" r="1.9" />
-        <!-- 刻字条（数量 = 穴数） -->
         <rect
           v-for="(y, i) in BAR_Y[barCount]"
           :key="i"
@@ -120,94 +115,101 @@ const priceText = computed(() => {
           :y="y"
         />
       </svg>
-      <span class="plot-code">{{ plot.row }}-{{ plot.col }}</span>
+      <span class="tile-code">{{ plot.row }}-{{ plot.col }}</span>
     </template>
 
-    <!-- 信息模式：编号 + 状态文案 -->
+    <!-- 信息模式：编号 + 状态 -->
     <template v-else-if="viewMode === 'info'">
-      <span class="block-code">{{ plot.row }}-{{ plot.col }}</span>
-      <span class="block-sub" :style="{ color: statusColor.text }">
+      <span class="tile-big">{{ plot.row }}-{{ plot.col }}</span>
+      <span
+        class="tile-sub"
+        :style="{
+          color: statusColor.text === '#fff' ? fill : statusColor.text,
+        }"
+      >
         {{ statusColor.label }}
       </span>
     </template>
 
     <!-- 价格模式：价格 + 编号 -->
     <template v-else>
-      <span class="block-code" :style="{ color: '#e8590c' }">
-        {{ priceText }}
-      </span>
-      <span class="block-sub">{{ plot.row }}-{{ plot.col }}</span>
+      <span class="tile-big tile-price">{{ priceText }}</span>
+      <span class="tile-sub">{{ plot.row }}-{{ plot.col }}</span>
     </template>
   </div>
 </template>
 
 <style scoped>
-.plot-cell {
-  position: relative;
+.tile {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 48px;
+  width: 64px;
+  height: 58px;
   overflow: hidden;
   cursor: pointer;
-  border-style: solid;
-  border-width: 0;
-  border-radius: 5px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition:
+    box-shadow 0.15s ease,
+    background 0.15s ease;
 }
 
-.plot-cell--block {
-  border-width: 1.5px;
+.tile:hover {
+  background-color: rgb(0 0 0 / 5%) !important;
 }
 
-.plot-cell--unbuilt {
+.tile--selected {
+  box-shadow: 0 0 0 2px #2080f0;
+}
+
+.tile--unbuilt {
   cursor: default;
+  background: transparent;
   border: 1.5px dashed #ced4da;
 }
 
-.tombstone {
-  display: block;
-  width: 28px;
-  height: 30px;
+.tile-empty {
+  font-size: 10px;
+  color: #adb5bd;
+  user-select: none;
 }
 
-.plot-code {
+.tile-tomb {
+  display: block;
+  width: 30px;
+  height: 32px;
+}
+
+.tile-code {
   margin-top: 1px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
   color: #495057;
   user-select: none;
 }
 
-.block-code {
+.tile-big {
   font-size: 12px;
   font-weight: 700;
   line-height: 1.2;
+  color: #343a40;
   user-select: none;
 }
 
-.block-sub {
-  margin-top: 1px;
-  font-size: 10px;
-  line-height: 1.2;
-  user-select: none;
-  opacity: 0.85;
+.tile-price {
+  font-variant-numeric: tabular-nums;
+  color: #e8590c;
 }
 
-.unbuilt-box {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-}
-
-.unbuilt-text {
+.tile-sub {
+  margin-top: 2px;
   font-size: 10px;
-  color: #adb5bd;
+  line-height: 1.1;
+  color: #868e96;
   user-select: none;
 }
 </style>

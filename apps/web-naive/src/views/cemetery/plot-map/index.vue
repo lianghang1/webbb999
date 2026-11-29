@@ -3,22 +3,21 @@ import type { TreeOption } from 'naive-ui';
 
 import type { CemeterySale } from '#/api/cemetery/biz';
 import type {
-  CemeteryParkStats,
   CemeteryPlot,
   CemeteryPlotType,
   CemeterySection,
 } from '#/api/cemetery/types';
 
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, h, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
 import {
+  NBreadcrumb,
+  NBreadcrumbItem,
   NButton,
-  NButtonGroup,
-  NCard,
-  NProgress,
+  NInput,
   NRadioButton,
   NRadioGroup,
   NSelect,
@@ -30,7 +29,6 @@ import {
 import { message } from '#/adapter/naive';
 import {
   getCustomerListApi,
-  getParkStatsApi,
   getPlotListApi,
   getPlotTypeListApi,
   getSaleListApi,
@@ -51,7 +49,7 @@ import {
   cellColor,
   cellKey,
   LEGEND_KEYS,
-  PRICE_TIER,
+  mainActionOf,
   SALE_CELL,
 } from './plot-status';
 
@@ -77,68 +75,18 @@ const sections = ref<CemeterySection[]>([]);
 const parkPlots = ref<CemeteryPlot[]>([]);
 const plots = ref<CemeteryPlot[]>([]);
 const plotTypes = ref<CemeteryPlotType[]>([]);
-const stats = ref<CemeteryParkStats | null>(null);
-/** 整园销售单（申请人展示 / 全局搜索用） */
+/** 整园销售单（申请人展示 / 全局搜索 / 轻动作用） */
 const saleList = ref<CemeterySale[]>([]);
 const customers = ref<{ id: string; name: string; phone: string }[]>([]);
-/** plotId → 申请人姓名 */
-const applicantMap = computed(() => {
-  const map = new Map<string, string>();
-  for (const sale of saleList.value) {
-    if (sale.status === 'refunded' || !sale.plotId) continue;
-    map.set(sale.plotId, sale.customerName ?? '');
-  }
-  return map;
-});
 const selectedSection = ref<CemeterySection | null>(null);
 const statusFilter = ref('');
+/** 排级聚焦（树点排节点 → 地图只亮该排） */
+const rowFocus = ref<null | { row: number; sectionId: string }>(null);
 const scale = ref(1);
 /** 展示模式：图标（墓碑）/ 信息（状态）/ 价格 */
 const viewMode = ref<'icon' | 'info' | 'price'>('icon');
-
-const viewModeOptions = [
-  { label: '图标', value: 'icon' },
-  { label: '信息', value: 'info' },
-  { label: '价格', value: 'price' },
-];
-
-const treeOptions = computed<TreeOption[]>(() => {
-  // 每个墓区的直接格位数（用于树节点统计徽章，父节点含子孙合计）
-  const ownCounts = new Map<string, number>();
-  for (const plot of parkPlots.value) {
-    ownCounts.set(plot.sectionId, (ownCounts.get(plot.sectionId) ?? 0) + 1);
-  }
-  function subtreeCount(sectionId: string): number {
-    const own = ownCounts.get(sectionId) ?? 0;
-    return sections.value
-      .filter((item) => item.parentId === sectionId)
-      .reduce((sum, child) => sum + subtreeCount(child.id), own);
-  }
-  const nodeMap = new Map<string, TreeOption & { section: CemeterySection }>();
-  for (const section of sections.value) {
-    const count = subtreeCount(section.id);
-    nodeMap.set(section.id, {
-      key: section.id,
-      label: `${section.name}（${section.code}）· ${count}位`,
-      section,
-    });
-  }
-  const roots: TreeOption[] = [];
-  for (const section of sections.value) {
-    const node = nodeMap.get(section.id);
-    if (!node) {
-      continue;
-    }
-    const parent = section.parentId ? nodeMap.get(section.parentId) : undefined;
-    if (parent) {
-      parent.children = parent.children ?? [];
-      parent.children.push(node);
-    } else {
-      roots.push(node);
-    }
-  }
-  return roots;
-});
+/** 抽屉正在查看的格位（地图蓝环 + 迷你动作条） */
+const selectedPlotId = ref('');
 
 const plotTypeMap = computed(() => {
   const map = new Map<string, string>();
@@ -148,7 +96,205 @@ const plotTypeMap = computed(() => {
   return map;
 });
 
-// ---- 布局模式：全部格位有坐标 → 坐标布局（不规则排布）；否则行列网格 ----
+const applicantMap = computed(() => {
+  const map = new Map<string, string>();
+  for (const sale of saleList.value) {
+    if (sale.status === 'refunded' || !sale.plotId) continue;
+    map.set(sale.plotId, sale.customerName ?? '');
+  }
+  return map;
+});
+
+/** 申请人 + 单号（轻动作去签约/收款时取单） */
+function saleOfPlot(plotId: string) {
+  return saleList.value.find(
+    (s) => s.plotId === plotId && s.status !== 'refunded',
+  );
+}
+
+// ---------------------------------------------------------------- 树（园区›组›墓区›排）
+
+interface NodeStat {
+  idle: number;
+  total: number;
+}
+
+interface StatOption extends TreeOption {
+  isRow?: boolean;
+  row?: number;
+  section?: CemeterySection;
+  sectionId?: string;
+  stat?: NodeStat;
+}
+
+const treeFilter = ref('');
+const legendOpen = ref(false);
+const panelCollapsed = ref(false);
+
+function aggregate(target: NodeStat, add: NodeStat) {
+  target.idle += add.idle;
+  target.total += add.total;
+}
+
+function statOfSection(
+  section: CemeterySection,
+  sectionList: CemeterySection[],
+  plotList: CemeteryPlot[],
+  memo: Map<string, NodeStat>,
+): NodeStat {
+  const cached = memo.get(section.id);
+  if (cached) return cached;
+  const own = plotList.filter((p) => p.sectionId === section.id);
+  const stat: NodeStat = {
+    total: own.length,
+    idle: own.filter(
+      (p) => p.buildStatus === 'built' && p.saleStatus === 'idle',
+    ).length,
+  };
+  for (const child of sectionList) {
+    if (child.parentId === section.id) {
+      aggregate(stat, statOfSection(child, sectionList, plotList, memo));
+    }
+  }
+  memo.set(section.id, stat);
+  return stat;
+}
+
+const treeOptions = computed<StatOption[]>(() => {
+  const memo = new Map<string, NodeStat>();
+  const sectionList = sections.value;
+  const plotList = parkPlots.value;
+
+  function rowOptions(section: CemeterySection): StatOption[] {
+    const own = plotList.filter((p) => p.sectionId === section.id);
+    const rows = [...new Set(own.map((p) => p.row))].toSorted((a, b) => a - b);
+    return rows.map((row) => {
+      const rowPlots = own.filter((p) => p.row === row);
+      return {
+        key: `row:${section.id}:${row}`,
+        label: `${row} 排`,
+        isRow: true,
+        row,
+        sectionId: section.id,
+        stat: {
+          total: rowPlots.length,
+          idle: rowPlots.filter(
+            (p) => p.buildStatus === 'built' && p.saleStatus === 'idle',
+          ).length,
+        },
+      };
+    });
+  }
+
+  function build(section: CemeterySection): StatOption {
+    const stat = statOfSection(section, sectionList, plotList, memo);
+    const hasChildren = sectionList.some((i) => i.parentId === section.id);
+    const children = hasChildren
+      ? sectionList
+          .filter((i) => i.parentId === section.id)
+          .map((i) => build(i))
+      : rowOptions(section);
+    return {
+      key: section.id,
+      label: section.name,
+      section,
+      stat,
+      children,
+    };
+  }
+
+  return sectionList
+    .filter((s) => !s.parentId || !sectionList.some((i) => i.id === s.parentId))
+    .map((s) => build(s));
+});
+
+function renderTreeSuffix({ option }: { option: TreeOption }) {
+  const stat = (option as StatOption).stat;
+  if (!stat) return null;
+  const badgeStyle = (bg: string, color: string) => ({
+    background: bg,
+    borderRadius: '999px',
+    color,
+    fontSize: '10px',
+    lineHeight: '16px',
+    marginLeft: '4px',
+    minWidth: '24px',
+    padding: '0 6px',
+    textAlign: 'center' as const,
+  });
+  return h(
+    'span',
+    { style: { alignItems: 'center', display: 'inline-flex' } },
+    [
+      h('span', { style: badgeStyle('#d0ebff', '#1971c2') }, String(stat.idle)),
+      h(
+        'span',
+        { style: badgeStyle('#f1f3f5', '#868e96') },
+        String(stat.total),
+      ),
+    ],
+  );
+}
+
+// ---------------------------------------------------------------- 面包屑
+
+const parkName = computed(
+  () => store.parks.find((p) => p.id === store.currentParkId)?.name ?? '陵园',
+);
+
+interface Crumb {
+  label: string;
+  ratio?: number;
+}
+
+const crumbs = computed<Crumb[]>(() => {
+  const section = selectedSection.value;
+  if (!section) return [{ label: '请选择最末级墓区' }];
+  const chain: CemeterySection[] = [];
+  let cur: CemeterySection | undefined = section;
+  while (cur) {
+    chain.unshift(cur);
+    cur = sections.value.find((i) => i.id === cur?.parentId);
+  }
+  const out: Crumb[] = [{ label: parkName.value }];
+  for (const item of chain) {
+    const stat =
+      treeOptions.value.length > 0 ? statOfSectionCached(item.id) : null;
+    if (item.id === section.id) {
+      const built = plots.value.filter((p) => p.buildStatus === 'built').length;
+      const sold = plots.value.filter(
+        (p) =>
+          p.saleStatus !== 'idle' &&
+          p.saleStatus !== 'none' &&
+          p.buildStatus === 'built',
+      ).length;
+      const ratio = built ? Math.round((sold / built) * 100) : 0;
+      out.push({ label: item.name, ratio });
+    } else {
+      out.push({
+        label: item.name + (stat ? ` · ${stat.total}位` : ''),
+      });
+    }
+  }
+  return out;
+});
+
+function statOfSectionCached(sectionId: string): NodeStat | undefined {
+  const find = (opts: StatOption[]): StatOption | undefined => {
+    for (const o of opts) {
+      if (o.key === sectionId) return o;
+      if (o.children?.length) {
+        const hit = find(o.children as StatOption[]);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  };
+  return find(treeOptions.value)?.stat;
+}
+
+// ---------------------------------------------------------------- 布局模式
+
 const coordinateMode = computed(() => {
   const list = plots.value;
   return (
@@ -157,7 +303,7 @@ const coordinateMode = computed(() => {
   );
 });
 
-const COORD_SCALE = 42; // 坐标布局：1 米 = 42px
+const COORD_SCALE = 42;
 
 const coordExtent = computed(() => {
   if (!coordinateMode.value) {
@@ -216,11 +362,17 @@ const plotMap = computed(() => {
 
 const filteredKeys = computed(() => {
   const keys = new Set<string>();
-  if (!statusFilter.value) {
+  if (!statusFilter.value && !rowFocus.value) {
     return null;
   }
   for (const item of plots.value) {
-    if (cellKey(item) === statusFilter.value) {
+    const okStatus =
+      !statusFilter.value || cellKey(item) === statusFilter.value;
+    const okRow =
+      !rowFocus.value ||
+      (item.sectionId === rowFocus.value.sectionId &&
+        item.row === rowFocus.value.row);
+    if (okStatus && okRow) {
       keys.add(`${item.row}-${item.col}`);
     }
   }
@@ -254,30 +406,6 @@ function getPlot(rowIndex: number, colIndex: number): CemeteryPlot | null {
   return plotMap.value.get(`${rowIndex}-${colIndex}`) ?? null;
 }
 
-const statBlocks = computed(() => {
-  const statsData = stats.value;
-  if (!statsData) {
-    return [];
-  }
-  return [
-    { color: '#7aa7ff', label: '规划格位', value: statsData.totalSlots },
-    { color: '#8c8c8c', label: '未建', value: statsData.unbuilt },
-    { color: '#fadb14', label: '在建', value: statsData.building },
-    { color: '#63d463', label: '墓位（建成）', value: statsData.built },
-    { color: '#52c41a', label: '可售', value: statsData.idle },
-    { color: '#fa8c16', label: '已预订', value: statsData.reserved },
-    { color: '#1677ff', label: '已售未安葬', value: statsData.sold },
-    { color: '#a377e8', label: '已安葬', value: statsData.occupied },
-    { color: '#f5222d', label: '维护中', value: statsData.maintenance },
-  ];
-});
-
-const showPrice = ref(true);
-/** 缩放过小时自动隐藏碑下价格牌，避免密集重叠 */
-const showPriceEffective = computed(
-  () => showPrice.value && scale.value >= 0.7,
-);
-
 const legendCounts = computed(() => {
   const counts: Record<string, number> = {};
   for (const item of plots.value) {
@@ -287,253 +415,73 @@ const legendCounts = computed(() => {
   return counts;
 });
 
-const buildProgress = computed(() => {
-  const statsData = stats.value;
-  if (!statsData || statsData.totalSlots === 0) {
-    return 0;
+const legendSummary = computed(() => {
+  const parts: string[] = [];
+  for (const key of ['idle', 'reserved', 'sold', 'occupied', 'maintenance']) {
+    const count = legendCounts.value[key] ?? 0;
+    if (count > 0) {
+      parts.push(String(count));
+    }
   }
-  return Math.round((statsData.built / statsData.totalSlots) * 100);
+  return parts.join('/');
 });
 
-const salesProgress = computed(() => {
-  const statsData = stats.value;
-  if (!statsData || statsData.built === 0) {
-    return 0;
+/** 筛选激活（状态 / 排聚焦） */
+const filterActive = computed(() => !!statusFilter.value || !!rowFocus.value);
+const filterLabel = computed(() => {
+  const parts: string[] = [];
+  if (statusFilter.value) {
+    parts.push(
+      BUILD_CELL[statusFilter.value]?.label ??
+        SALE_CELL[statusFilter.value]?.label ??
+        statusFilter.value,
+    );
   }
-  const sold = statsData.reserved + statsData.sold + statsData.occupied;
-  return Math.round((sold / statsData.built) * 100);
+  if (rowFocus.value) {
+    parts.push(`第 ${rowFocus.value.row} 排`);
+  }
+  return parts.join(' + ');
 });
 
-const statusFilterOptions = [
-  { label: '全部状态', value: '' },
-  ...LEGEND_KEYS.map((key) => ({
-    label: BUILD_CELL[key]?.label ?? SALE_CELL[key]?.label ?? key,
-    value: key,
-  })),
-];
-
-function toggleLegendFilter(key: string) {
-  statusFilter.value = statusFilter.value === key ? '' : key;
+function clearFilters() {
+  statusFilter.value = '';
+  rowFocus.value = null;
 }
 
-/** 统计横幅点击 → 筛选对应状态 */
-const STAT_LABEL_KEY: Record<string, string> = {
-  已安葬: 'occupied',
-  已售未安葬: 'sold',
-  已预订: 'reserved',
-  可售: 'idle',
-  未建: 'unbuilt',
-  维护中: 'maintenance',
-  在建: 'building',
-};
+// ---------------------------------------------------------------- 缩放
 
-function statKeyOf(label: string) {
-  return STAT_LABEL_KEY[label] ?? '';
-}
-
-function toggleStatFilter(label: string) {
-  const key = statKeyOf(label);
-  if (!key) return;
-  toggleLegendFilter(key);
-}
+const viewportEl = ref<HTMLElement | null>(null);
 
 function zoomIn() {
-  scale.value = Math.min(2, Math.round((scale.value + 0.15) * 100) / 100);
+  scale.value = Math.min(2.5, Math.round((scale.value + 0.15) * 100) / 100);
 }
 
 function zoomOut() {
-  scale.value = Math.max(0.5, Math.round((scale.value - 0.15) * 100) / 100);
+  scale.value = Math.max(0.4, Math.round((scale.value - 0.15) * 100) / 100);
 }
 
-function resetZoom() {
-  scale.value = 1;
+/** 适配：按画布宽度自动缩放到铺满视口 */
+function fitZoom() {
+  const vp = viewportEl.value;
+  const canvas = vp?.querySelector('.map-canvas') as HTMLElement | null;
+  if (!vp || !canvas) return;
+  const target = (vp.clientWidth - 28) / canvas.offsetWidth;
+  scale.value = Math.min(2.5, Math.max(0.4, Math.round(target * 100) / 100));
 }
 
-const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
-  connectedComponent: PlotDetailDrawer,
-});
-
-// ---- 业务弹窗（从格位档案直接发起，无需跳页） ----
-const [CreateSaleModal, saleCreateModalApi] = useVbenModal({
-  connectedComponent: SaleCreateModal,
-});
-const [SignSaleModal, saleSignModalApi] = useVbenModal({
-  connectedComponent: SaleSignModal,
-});
-const [PaySaleModal, salePaymentModalApi] = useVbenModal({
-  connectedComponent: SalePaymentModal,
-});
-const [BuryModal, burialModalApi] = useVbenModal({
-  connectedComponent: BurialCreateModal,
-});
-const [RepairModal, repairModalApi] = useVbenModal({
-  connectedComponent: AfterSaleFormModal,
-});
-
-function firstLeafOption(options: TreeOption[]): null | TreeOption {
-  for (const option of options) {
-    if (option.children?.length) {
-      const found = firstLeafOption(option.children as TreeOption[]);
-      if (found) {
-        return found;
-      }
-    } else {
-      return option;
-    }
-  }
-  return null;
+function onWheel(e: WheelEvent) {
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  scale.value = Math.min(
+    2.5,
+    Math.max(0.4, Math.round(scale.value * factor * 100) / 100),
+  );
 }
 
-async function loadAll() {
-  loading.value = true;
-  try {
-    await store.ensureParks();
-    const parkId = store.currentParkId;
-    const [sectionList, plotList, statsData, typeList, sales, customerList] =
-      await Promise.all([
-        getSectionListApi(parkId),
-        getPlotListApi({ parkId }),
-        getParkStatsApi(parkId),
-        getPlotTypeListApi(),
-        getSaleListApi({ parkId }),
-        getCustomerListApi(),
-      ]);
-    sections.value = sectionList;
-    parkPlots.value = plotList;
-    stats.value = statsData;
-    plotTypes.value = typeList;
-    saleList.value = sales;
-    customers.value = customerList;
-    // 沙盘/卡片墙跳转携带 ?section=编码 时预选指定墓区，否则选第一个叶子
-    selectedSection.value = null;
-    plots.value = [];
-    // ?status= 从沙盘 HUD 下钻时直接激活筛选
-    const wantedStatus = route.query.status;
-    if (typeof wantedStatus === 'string' && wantedStatus) {
-      statusFilter.value = wantedStatus;
-    }
-    const wantedCode = route.query.section;
-    const wanted =
-      typeof wantedCode === 'string' && wantedCode
-        ? sectionList.find((s) => s.code === wantedCode)
-        : undefined;
-    if (wanted) {
-      await selectSection(wanted);
-      return;
-    }
-    const leaf = firstLeafOption(treeOptions.value) as
-      | null
-      | (TreeOption & { section: CemeterySection });
-    if (leaf) {
-      await selectSection(leaf.section);
-    }
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function selectSection(section: CemeterySection) {
-  selectedSection.value = section;
-  // 从整园缓存中过滤当前墓区（避免切换墓区时重复请求）
-  plots.value = parkPlots.value.filter((item) => item.sectionId === section.id);
-}
-
-function onTreeSelect(keys: (number | string)[]) {
-  const key = keys[0];
-  if (!key) {
-    return;
-  }
-  const node = sections.value.find((item) => item.id === key);
-  if (!node) {
-    return;
-  }
-  const isLeaf = !sections.value.some((item) => item.parentId === node.id);
-  if (!isLeaf) {
-    return;
-  }
-  void selectSection(node);
-}
-
-function openDetail(plot: CemeteryPlot) {
-  detailDrawerApi.setData({
-    onSuccess: async () => {
-      if (selectedSection.value) {
-        await selectSection(selectedSection.value);
-      }
-      stats.value = await getParkStatsApi(store.currentParkId);
-    },
-    plot: { ...plot },
-    plotTypeName: plotTypeMap.value.get(plot.typeId) ?? plot.typeId,
-    actions: {
-      onCreateSale: (target: CemeteryPlot) => {
-        saleCreateModalApi.setData({
-          plotId: target.id,
-          onSuccess: refreshAfterAction,
-        });
-        saleCreateModalApi.open();
-      },
-      onSign: (sale: CemeterySale) => {
-        saleSignModalApi.setData({
-          record: {
-            id: sale.id,
-            orderNo: sale.orderNo,
-            plotCode: sale.plotCode ?? '',
-          },
-          onSuccess: refreshAfterAction,
-        });
-        saleSignModalApi.open();
-      },
-      onPay: (sale: CemeterySale) => {
-        salePaymentModalApi.setData({
-          record: {
-            id: sale.id,
-            orderNo: sale.orderNo,
-            paidAmount: sale.paidAmount,
-          },
-          onSuccess: refreshAfterAction,
-        });
-        salePaymentModalApi.open();
-      },
-      onBury: (target: CemeteryPlot) => {
-        burialModalApi.setData({
-          plotId: target.id,
-          onSuccess: refreshAfterAction,
-        });
-        burialModalApi.open();
-      },
-      onRepair: (target: CemeteryPlot) => {
-        repairModalApi.setData({
-          plotId: target.id,
-          onSuccess: refreshAfterAction,
-        });
-        repairModalApi.open();
-      },
-      onRelease: async (target: CemeteryPlot) => {
-        await releasePlotMaintenanceApi(target.id);
-        message.success('已解除维护，格位回到可售');
-        await refreshAfterAction();
-      },
-    },
-  });
-  detailDrawerApi.open();
-}
-
-/** 业务动作完成后：刷新缓存 / 统计 / 重新拉销售单 */
-async function refreshAfterAction() {
-  await store.ensureParks();
-  const parkId = store.currentParkId;
-  const [plotList, statsData, sales] = await Promise.all([
-    getPlotListApi({ parkId }),
-    getParkStatsApi(parkId),
-    getSaleListApi({ parkId }),
-  ]);
-  parkPlots.value = plotList;
-  stats.value = statsData;
-  saleList.value = sales;
-  if (selectedSection.value) {
-    await selectSection(selectedSection.value);
-  }
-}
+const showPrice = ref(false);
+/** 缩放过小时自动隐藏碑下价格牌，避免密集重叠 */
+const showPriceEffective = computed(
+  () => showPrice.value && scale.value >= 0.7,
+);
 
 // ---------------------------------------------------------------- 全局搜索定位
 
@@ -557,7 +505,6 @@ const searchPool = computed<SearchItem[]>(() => {
       label: `格位 ${plot.code}（${plot.row}排${plot.col}号）· ${cellColor(plot).label}`,
     });
   }
-  // customerId → 最新有效销售单
   const saleByCustomer = new Map<string, CemeterySale>();
   for (const sale of saleList.value) {
     if (!sale.plotId || sale.status === 'refunded') continue;
@@ -605,6 +552,248 @@ function onSearchPick(value: string) {
   });
 }
 
+// ---------------------------------------------------------------- 业务动作
+
+const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
+  connectedComponent: PlotDetailDrawer,
+});
+
+const [CreateSaleModal, saleCreateModalApi] = useVbenModal({
+  connectedComponent: SaleCreateModal,
+});
+const [SignSaleModal, saleSignModalApi] = useVbenModal({
+  connectedComponent: SaleSignModal,
+});
+const [PaySaleModal, salePaymentModalApi] = useVbenModal({
+  connectedComponent: SalePaymentModal,
+});
+const [BuryModal, burialModalApi] = useVbenModal({
+  connectedComponent: BurialCreateModal,
+});
+const [RepairModal, repairModalApi] = useVbenModal({
+  connectedComponent: AfterSaleFormModal,
+});
+
+async function refreshAfterAction() {
+  await store.ensureParks();
+  const parkId = store.currentParkId;
+  const [plotList, sales] = await Promise.all([
+    getPlotListApi({ parkId }),
+    getSaleListApi({ parkId }),
+  ]);
+  parkPlots.value = plotList;
+  saleList.value = sales;
+  if (selectedSection.value) {
+    await selectSection(selectedSection.value);
+  }
+}
+
+//* * 按动作键直发业务（hover 卡 / 迷你动作条 / 抽屉共用） */
+function runAction(key: string, plot: CemeteryPlot, sale?: CemeterySale) {
+  switch (key) {
+    case 'create-sale': {
+      saleCreateModalApi.setData({
+        plotId: plot.id,
+        onSuccess: refreshAfterAction,
+      });
+      saleCreateModalApi.open();
+      break;
+    }
+    case 'sign': {
+      if (!sale) {
+        message.warning('未找到该格位的预订单');
+        return;
+      }
+      saleSignModalApi.setData({
+        record: {
+          id: sale.id,
+          orderNo: sale.orderNo,
+          plotCode: sale.plotCode ?? '',
+        },
+        onSuccess: refreshAfterAction,
+      });
+      saleSignModalApi.open();
+      break;
+    }
+    case 'pay': {
+      if (!sale) {
+        message.warning('未找到该格位的销售单');
+        return;
+      }
+      salePaymentModalApi.setData({
+        record: {
+          id: sale.id,
+          orderNo: sale.orderNo,
+          paidAmount: sale.paidAmount,
+        },
+        onSuccess: refreshAfterAction,
+      });
+      salePaymentModalApi.open();
+      break;
+    }
+    case 'bury': {
+      burialModalApi.setData({
+        plotId: plot.id,
+        onSuccess: refreshAfterAction,
+      });
+      burialModalApi.open();
+      break;
+    }
+    case 'repair': {
+      repairModalApi.setData({
+        plotId: plot.id,
+        onSuccess: refreshAfterAction,
+      });
+      repairModalApi.open();
+      break;
+    }
+    case 'release': {
+      void releasePlotMaintenanceApi(plot.id).then(async () => {
+        message.success('已解除维护，格位回到可售');
+        await refreshAfterAction();
+      });
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+/** hover 卡 / 迷你动作条：按状态直发主操作 */
+function runPlotAction(plot: CemeteryPlot) {
+  const action = mainActionOf(plot);
+  if (!action) return;
+  runAction(action.key, plot, saleOfPlot(plot.id));
+}
+
+function openDetail(plot: CemeteryPlot) {
+  selectedPlotId.value = plot.id;
+  detailDrawerApi.setData({
+    onSuccess: async () => {
+      await refreshAfterAction();
+    },
+    plot: { ...plot },
+    plotTypeName: plotTypeMap.value.get(plot.typeId) ?? plot.typeId,
+    actions: {
+      onCreateSale: (target: CemeteryPlot) => runAction('create-sale', target),
+      onSign: (sale: CemeterySale) => runAction('sign', plot, sale),
+      onPay: (sale: CemeterySale) => runAction('pay', plot, sale),
+      onBury: (target: CemeteryPlot) => runAction('bury', target),
+      onRepair: (target: CemeteryPlot) => runAction('repair', target),
+      onRelease: (target: CemeteryPlot) => runAction('release', target),
+    },
+  });
+  detailDrawerApi.open();
+}
+
+const selectedPlot = computed(
+  () => parkPlots.value.find((p) => p.id === selectedPlotId.value) ?? null,
+);
+
+// ---------------------------------------------------------------- 数据加载
+
+function firstLeafOption(options: TreeOption[]): null | TreeOption {
+  for (const option of options) {
+    if (option.children?.length) {
+      const found = firstLeafOption(option.children as TreeOption[]);
+      if (found) {
+        return found;
+      }
+    } else {
+      return option;
+    }
+  }
+  return null;
+}
+
+async function loadAll() {
+  loading.value = true;
+  try {
+    await store.ensureParks();
+    const parkId = store.currentParkId;
+    const [sectionList, plotList, typeList, sales, customerList] =
+      await Promise.all([
+        getSectionListApi(parkId),
+        getPlotListApi({ parkId }),
+        getPlotTypeListApi(),
+        getSaleListApi({ parkId }),
+        getCustomerListApi(),
+      ]);
+    sections.value = sectionList;
+    parkPlots.value = plotList;
+    plotTypes.value = typeList;
+    saleList.value = sales;
+    customers.value = customerList;
+    // ?status= 从沙盘 HUD 下钻时直接激活筛选
+    const wantedStatus = route.query.status;
+    if (typeof wantedStatus === 'string' && wantedStatus) {
+      statusFilter.value = wantedStatus;
+    }
+    // 沙盘/卡片墙跳转携带 ?section=编码 时预选指定墓区，否则选第一个叶子
+    selectedSection.value = null;
+    plots.value = [];
+    const wantedCode = route.query.section;
+    const wanted =
+      typeof wantedCode === 'string' && wantedCode
+        ? sectionList.find((s) => s.code === wantedCode)
+        : undefined;
+    if (wanted) {
+      await selectSection(wanted);
+      return;
+    }
+    const leaf = firstLeafOption(treeOptions.value) as
+      | null
+      | (TreeOption & { section: CemeterySection });
+    if (leaf) {
+      await selectSection(leaf.section);
+    }
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function selectSection(section: CemeterySection) {
+  selectedSection.value = section;
+  // 从整园缓存中过滤当前墓区（避免切换墓区时重复请求）
+  plots.value = parkPlots.value.filter((item) => item.sectionId === section.id);
+}
+
+function onTreeSelect(keys: (number | string)[]) {
+  const key = String(keys[0] ?? '');
+  if (!key) {
+    return;
+  }
+  // 排节点：聚焦该排（再点取消）
+  if (key.startsWith('row:')) {
+    const [, sectionId, rowStr] = key.split(':');
+    const row = Number(rowStr);
+    if (
+      rowFocus.value &&
+      rowFocus.value.sectionId === sectionId &&
+      rowFocus.value.row === row
+    ) {
+      rowFocus.value = null;
+      return;
+    }
+    rowFocus.value = { row, sectionId: sectionId ?? '' };
+    const section = sections.value.find((s) => s.id === sectionId);
+    if (section && section.id !== selectedSection.value?.id) {
+      void selectSection(section);
+    }
+    return;
+  }
+  const node = sections.value.find((item) => item.id === key);
+  if (!node) {
+    return;
+  }
+  const isLeaf = !sections.value.some((item) => item.parentId === node.id);
+  if (!isLeaf) {
+    return;
+  }
+  void selectSection(node);
+}
+
 onMounted(() => {
   void loadAll();
 });
@@ -613,138 +802,88 @@ watch(
   () => store.currentParkId,
   () => void loadAll(),
 );
+
+/** hover 卡层级路径缓存 */
+const sectionPathMap = computed(() => {
+  const map = new Map<string, string>();
+  function pathOf(section: CemeterySection): string {
+    const cached = map.get(section.id);
+    if (cached) return cached;
+    const parent = sections.value.find((i) => i.id === section.parentId);
+    const path = parent
+      ? `${pathOf(parent)} › ${section.name}`
+      : `${parkName.value} › ${section.name}`;
+    map.set(section.id, path);
+    return path;
+  }
+  for (const section of sections.value) {
+    pathOf(section);
+  }
+  return map;
+});
 </script>
 
 <template>
-  <Page title="格位总览">
-    <div class="flex flex-col gap-3">
-      <!-- 园区总览横幅（大屏风） -->
-      <NCard class="stats-banner" size="small">
-        <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div class="stat-item stat-item--click" @click="statusFilter = ''">
-            <div class="stat-num" style="color: #7aa7ff">
-              {{ stats?.totalSlots ?? '-' }}
-            </div>
-            <div class="stat-label">规划格位</div>
+  <Page auto-content-height title="格位总览">
+    <div class="pm-root">
+      <!-- 墓区树面板 -->
+      <aside class="pm-tree" :class="{ 'pm-tree--collapsed': panelCollapsed }">
+        <template v-if="!panelCollapsed">
+          <NInput
+            v-model:value="treeFilter"
+            clearable
+            placeholder="过滤墓区 / 排"
+            size="small"
+          />
+          <div class="pm-tree-body">
+            <NSpin :show="loading">
+              <NTree
+                block-line
+                :data="treeOptions"
+                default-expand-all
+                key-field="key"
+                label-field="label"
+                children-field="children"
+                :pattern="treeFilter"
+                :render-suffix="renderTreeSuffix"
+                :selected-keys="selectedSection ? [selectedSection.id] : []"
+                @update:selected-keys="onTreeSelect"
+              />
+            </NSpin>
           </div>
-          <template v-for="block in statBlocks" :key="block.label">
-            <div
-              v-if="block.label !== '规划格位'"
-              class="stat-item stat-item--click"
-              :class="{
-                'stat-item--active': statusFilter === statKeyOf(block.label),
-              }"
-              @click="toggleStatFilter(block.label)"
-            >
-              <div class="stat-num" :style="{ color: block.color }">
-                {{ block.value }}
-              </div>
-              <div class="stat-label">{{ block.label }}</div>
-            </div>
-          </template>
-          <div class="min-w-[260px] flex-1">
-            <div class="mb-1 flex items-center gap-2">
-              <span class="w-14 shrink-0 text-xs opacity-60">建设进度</span>
-              <NProgress
-                class="flex-1"
-                :height="7"
-                :percentage="buildProgress"
-                :show-indicator="false"
-                type="line"
-              />
-              <span class="w-16 shrink-0 text-right text-xs opacity-70">
-                {{ stats?.built ?? 0 }}/{{ stats?.totalSlots ?? 0 }} 座
+          <button
+            class="pm-collapse-btn"
+            title="收起面板"
+            @click="panelCollapsed = true"
+          >
+            ‹
+          </button>
+        </template>
+        <template v-else>
+          <button
+            class="pm-expand-btn"
+            title="展开墓区面板"
+            @click="panelCollapsed = false"
+          >
+            墓区 ›
+          </button>
+        </template>
+      </aside>
+
+      <!-- 主区：工具条 + 地图 -->
+      <section class="pm-main">
+        <div class="pm-toolbar">
+          <NBreadcrumb>
+            <NBreadcrumbItem v-for="(c, i) in crumbs" :key="`${c.label}-${i}`">
+              <span class="pm-crumb">
+                {{ c.label }}
+                <em v-if="c.ratio !== undefined" class="pm-crumb-ratio">
+                  销售 {{ c.ratio }}%
+                </em>
               </span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="w-14 shrink-0 text-xs opacity-60">销售进度</span>
-              <NProgress
-                class="flex-1"
-                :height="7"
-                :percentage="salesProgress"
-                :show-indicator="false"
-                type="line"
-              />
-              <span class="w-16 shrink-0 text-right text-xs opacity-70">
-                {{
-                  (stats?.reserved ?? 0) +
-                  (stats?.sold ?? 0) +
-                  (stats?.occupied ?? 0)
-                }}/{{ stats?.built ?? 0 }} 座
-              </span>
-            </div>
-          </div>
-        </div>
-      </NCard>
-
-      <div class="flex gap-3">
-        <NCard
-          content-style="height: 600px; overflow: auto;"
-          size="small"
-          style="flex-shrink: 0; width: 260px"
-          title="墓区"
-        >
-          <NSpin :show="loading">
-            <NTree
-              block-line
-              :data="treeOptions"
-              default-expand-all
-              key-field="key"
-              label-field="label"
-              children-field="children"
-              :selected-keys="selectedSection ? [selectedSection.id] : []"
-              @update:selected-keys="onTreeSelect"
-            />
-          </NSpin>
-        </NCard>
-
-        <NCard
-          content-style="height: 600px; overflow: auto;"
-          size="small"
-          style="flex: 1 1 0; min-width: 0"
-        >
-          <template #header>
-            {{
-              selectedSection
-                ? `墓区：${selectedSection.name}（${selectedSection.code}）`
-                : '请选择最末级墓区'
-            }}
-          </template>
-          <template #header-extra>
-            <div class="flex items-center gap-2">
-              <NButton size="small" type="primary" @click="goSandbox">
-                数字沙盘
-              </NButton>
-              <NButton size="small" secondary @click="goParkView">
-                3D 导览
-              </NButton>
-              <NRadioGroup v-model:value="viewMode" size="small">
-                <NRadioButton
-                  v-for="opt in viewModeOptions"
-                  :key="opt.value"
-                  :label="opt.label"
-                  :value="opt.value"
-                />
-              </NRadioGroup>
-              <NSelect
-                v-model:value="statusFilter"
-                :options="statusFilterOptions"
-                placeholder="状态筛选"
-                size="small"
-                style="width: 140px"
-              />
-              <NButtonGroup size="small">
-                <NButton :disabled="scale <= 0.5" @click="zoomOut">－</NButton>
-                <NButton @click="resetZoom">
-                  {{ Math.round(scale * 100) }}%
-                </NButton>
-                <NButton :disabled="scale >= 2" @click="zoomIn">＋</NButton>
-              </NButtonGroup>
-            </div>
-          </template>
-
-          <!-- 全局搜索 + 图例（可点击筛选）+ 价格档位 + 价格开关 -->
-          <div class="mb-3 flex flex-wrap items-center gap-2">
+            </NBreadcrumbItem>
+          </NBreadcrumb>
+          <div class="pm-toolbar-right">
             <NSelect
               :value="null"
               clearable
@@ -752,70 +891,27 @@ watch(
               :options="
                 searchPool.map((o) => ({ label: o.label, value: o.value }))
               "
-              placeholder="搜索格位号 / 申请人 / 手机号"
+              placeholder="搜索格位 / 申请人"
               size="small"
-              style="width: 220px"
+              style="width: 180px"
               @update:value="(v: null | string) => v && onSearchPick(v)"
             />
-            <div
-              v-for="key in LEGEND_KEYS"
-              :key="key"
-              class="legend-pill"
-              :class="{ active: statusFilter === key }"
-              :style="{
-                borderColor: `${BUILD_CELL[key]?.bg ?? SALE_CELL[key]?.bg}55`,
-                background:
-                  statusFilter === key
-                    ? `${BUILD_CELL[key]?.bg ?? SALE_CELL[key]?.bg}30`
-                    : '#ffffff',
-              }"
-              @click="toggleLegendFilter(key)"
-            >
-              <span
-                class="inline-block h-2.5 w-2.5 rounded-sm"
-                :style="{
-                  background: BUILD_CELL[key]?.bg ?? SALE_CELL[key]?.bg,
-                }"
-              ></span>
-              <span class="text-xs">
-                {{ BUILD_CELL[key]?.label ?? SALE_CELL[key]?.label }}
-              </span>
-              <span class="text-[11px] opacity-60">
-                {{ legendCounts[key] ?? 0 }}
-              </span>
-            </div>
-
-            <span class="mx-1 opacity-25">|</span>
-
-            <div
-              v-for="(tier, tierKey) in PRICE_TIER"
-              :key="tierKey"
-              class="legend-pill"
-              style="cursor: default"
-            >
-              <span
-                class="inline-block h-2.5 w-2.5 rounded-full"
-                :style="{ background: tier.color }"
-              ></span>
-              <span class="text-xs opacity-75">{{ tier.label }}</span>
-            </div>
-
-            <div
-              v-if="viewMode === 'icon'"
-              class="ml-auto flex items-center gap-1.5"
-            >
-              <span class="text-xs opacity-60">价格牌</span>
-              <NSwitch v-model:value="showPrice" size="small" />
-            </div>
+            <NRadioGroup v-model:value="viewMode" size="small">
+              <NRadioButton label="图标" value="icon" />
+              <NRadioButton label="信息" value="info" />
+              <NRadioButton label="价格" value="price" />
+            </NRadioGroup>
+            <NButton quaternary size="small" @click="goSandbox"> 沙盘 </NButton>
+            <NButton quaternary size="small" @click="goParkView"> 3D </NButton>
           </div>
+        </div>
 
-          <NSpin :show="loading">
-            <!-- 坐标布局模式（不规则排布，如弧形生态葬） -->
-            <div
-              v-if="selectedSection && coordinateMode && coordExtent"
-              class="map-viewport"
-            >
+        <div class="pm-stage">
+          <div ref="viewportEl" class="pm-viewport" @wheel.prevent="onWheel">
+            <NSpin :show="loading">
+              <!-- 坐标布局模式（不规则排布，如弧形生态葬） -->
               <div
+                v-if="selectedSection && coordinateMode && coordExtent"
                 class="map-canvas"
                 :style="{
                   transform: `scale(${scale})`,
@@ -826,23 +922,27 @@ watch(
                 <PlotMarker
                   v-for="plot in plots"
                   :key="plot.id"
+                  :applicant="applicantMap.get(plot.id)"
                   :dimmed="isDimmedCoord(plot)"
                   :flash="flashCode === plot.code"
                   :plot="plot"
                   :plot-type-name="plotTypeMap.get(plot.typeId) ?? '-'"
                   :position-style="coordPositionStyle(plot)"
                   :rotate="plot.rotation ?? 0"
+                  :section-path="sectionPathMap.get(plot.sectionId) ?? ''"
+                  :selected="selectedPlotId === plot.id"
                   :show-price="viewMode === 'icon' && showPriceEffective"
-                  :applicant="applicantMap.get(plot.id)"
-                  :view-mode="viewMode"
+                  view-mode="icon"
+                  @action="runPlotAction(plot)"
                   @click="openDetail(plot)"
                 />
               </div>
-            </div>
-            <!-- 行列网格模式 -->
-            <div v-else-if="selectedSection && maxRow > 0" class="map-viewport">
-              <div class="map-canvas" :style="{ transform: `scale(${scale})` }">
-                <!-- 列标尺 -->
+              <!-- 行列网格模式 -->
+              <div
+                v-else-if="selectedSection && maxRow > 0"
+                class="map-canvas"
+                :style="{ transform: `scale(${scale})` }"
+              >
                 <div class="map-row">
                   <div class="row-ruler"></div>
                   <div
@@ -853,7 +953,6 @@ watch(
                     {{ colIndex }}
                   </div>
                 </div>
-                <!-- 分组行（组间为园区通道） -->
                 <div
                   v-for="(band, bandIndex) in rowBands"
                   :key="`band-${bandIndex}`"
@@ -872,6 +971,11 @@ watch(
                     >
                       <PlotMarker
                         v-if="getPlot(rowIndex, colIndex)"
+                        :applicant="
+                          applicantMap.get(
+                            getPlot(rowIndex, colIndex)?.id ?? '',
+                          )
+                        "
                         :dimmed="isDimmed(rowIndex, colIndex)"
                         :flash="flashCode === getPlot(rowIndex, colIndex)?.code"
                         :plot="getPlot(rowIndex, colIndex) as CemeteryPlot"
@@ -880,13 +984,21 @@ watch(
                             getPlot(rowIndex, colIndex)?.typeId ?? '',
                           ) ?? '-'
                         "
+                        :section-path="
+                          sectionPathMap.get(
+                            getPlot(rowIndex, colIndex)?.sectionId ?? '',
+                          ) ?? ''
+                        "
+                        :selected="
+                          selectedPlotId === getPlot(rowIndex, colIndex)?.id
+                        "
                         :show-price="viewMode === 'icon' && showPriceEffective"
-                        :applicant="
-                          applicantMap.get(
-                            getPlot(rowIndex, colIndex)?.id ?? '',
+                        :view-mode="viewMode"
+                        @action="
+                          runPlotAction(
+                            getPlot(rowIndex, colIndex) as CemeteryPlot,
                           )
                         "
-                        :view-mode="viewMode"
                         @click="
                           openDetail(
                             getPlot(rowIndex, colIndex) as CemeteryPlot,
@@ -898,81 +1010,225 @@ watch(
                   </div>
                 </div>
               </div>
+              <div v-else class="pm-placeholder">
+                请在左侧选择最末级墓区查看格位
+              </div>
+            </NSpin>
+          </div>
+
+          <!-- 图例（收起胶囊 / 展开浮卡） -->
+          <button
+            v-if="!legendOpen"
+            class="pm-legend-pill"
+            @click="legendOpen = true"
+          >
+            图例 <b>{{ legendSummary }}</b>
+          </button>
+          <div v-else class="pm-legend-card">
+            <div class="pm-legend-head">
+              <span>图例 · 当前墓区</span>
+              <button @click="legendOpen = false">收起</button>
             </div>
-            <div v-else class="py-16 text-center opacity-50">
-              请在左侧选择最末级墓区查看格位
+            <div
+              v-for="key in LEGEND_KEYS"
+              :key="key"
+              class="pm-legend-row"
+              :class="{ active: statusFilter === key }"
+              @click="
+                statusFilter = statusFilter === key ? '' : key;
+                rowFocus = null;
+              "
+            >
+              <span
+                class="pm-legend-dot"
+                :style="{
+                  background: BUILD_CELL[key]?.bg ?? SALE_CELL[key]?.bg,
+                }"
+              ></span>
+              <span class="pm-legend-label">
+                {{ BUILD_CELL[key]?.label ?? SALE_CELL[key]?.label }}
+              </span>
+              <span class="pm-legend-count">{{ legendCounts[key] ?? 0 }}</span>
             </div>
-          </NSpin>
-        </NCard>
-      </div>
+            <div v-if="viewMode === 'icon'" class="pm-legend-extra">
+              <span>价格牌</span>
+              <NSwitch v-model:value="showPrice" size="small" />
+            </div>
+          </div>
+
+          <!-- 筛选激活胶囊 -->
+          <div v-if="filterActive" class="pm-filter-banner">
+            已筛选：{{ filterLabel }} · {{ filteredKeys?.size ?? 0 }} 位
+            <button @click="clearFilters">✕ 清除</button>
+          </div>
+
+          <!-- 缩放浮控件 -->
+          <div class="pm-zoom">
+            <button title="放大" @click="zoomIn">＋</button>
+            <button title="缩小" @click="zoomOut">－</button>
+            <button title="适配宽度" @click="fitZoom">⤢</button>
+          </div>
+
+          <!-- 迷你动作条（选中格位时） -->
+          <div
+            v-if="selectedPlot && mainActionOf(selectedPlot)"
+            class="pm-actionbar"
+          >
+            <span class="pm-actionbar-code">{{ selectedPlot.code }}</span>
+            <NButton
+              size="tiny"
+              type="primary"
+              @click="runPlotAction(selectedPlot)"
+            >
+              {{ mainActionOf(selectedPlot)?.label }}
+            </NButton>
+            <NButton size="tiny" quaternary @click="openDetail(selectedPlot)">
+              详情
+            </NButton>
+            <button class="pm-actionbar-close" @click="selectedPlotId = ''">
+              ✕
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <DetailDrawer />
+      <CreateSaleModal />
+      <SignSaleModal />
+      <PaySaleModal />
+      <BuryModal />
+      <RepairModal />
     </div>
-    <DetailDrawer />
-    <CreateSaleModal />
-    <SignSaleModal />
-    <PaySaleModal />
-    <BuryModal />
-    <RepairModal />
   </Page>
 </template>
 
 <style scoped>
-.stats-banner {
-  background: linear-gradient(120deg, #f0f5ff 0%, #e6f4ff 100%);
-  border: 1px solid #d6e4ff;
+.pm-root {
+  display: flex;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ---- 墓区树面板 ---- */
+.pm-tree {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 8px;
+  width: 220px;
+  padding: 10px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #e8ebe8;
+  border-radius: 12px;
+  transition: width 0.2s ease;
+}
+
+.pm-tree--collapsed {
+  width: 44px;
+  padding: 10px 6px;
+}
+
+.pm-tree-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pm-collapse-btn {
+  align-self: flex-end;
+  width: 24px;
+  height: 24px;
+  font-size: 14px;
+  line-height: 1;
+  color: #868e96;
+  cursor: pointer;
+  background: none;
+  border: 1px solid #e8ebe8;
+  border-radius: 6px;
+}
+
+.pm-expand-btn {
+  padding: 10px 6px;
+  font-size: 12px;
+  color: #595959;
+  letter-spacing: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 1px solid #e8ebe8;
+  border-radius: 8px;
+  writing-mode: vertical-lr;
+}
+
+.pm-expand-btn:hover {
+  color: #18a058;
+  border-color: #18a058;
+}
+
+/* ---- 主区 ---- */
+.pm-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 4px 12px;
+  background: #fff;
+  border: 1px solid #e8ebe8;
+  border-radius: 10px;
+}
+
+.pm-crumb {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.pm-crumb-ratio {
+  padding: 1px 7px;
+  font-size: 11px;
+  font-style: normal;
+  color: #18a058;
+  background: rgb(24 160 88 / 9%);
+  border-radius: 999px;
+}
+
+.pm-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ---- 地图舞台 ---- */
+.pm-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #e8ebe8;
   border-radius: 12px;
 }
 
-.stat-num {
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.15;
-}
-
-.stat-label {
-  font-size: 11px;
-  color: #8c8c8c;
-  white-space: nowrap;
-}
-
-.stat-item--click {
-  padding: 2px 8px;
-  margin: -2px -8px;
-  cursor: pointer;
-  border-radius: 8px;
-  transition: background 0.15s ease;
-}
-
-.stat-item--click:hover {
-  background: rgb(0 0 0 / 4.5%);
-}
-
-.stat-item--active {
-  background: rgb(24 144 255 / 10%);
-  box-shadow: inset 0 0 0 1.5px rgb(24 144 255 / 45%);
-}
-
-.legend-pill {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 3px 10px;
-  cursor: pointer;
-  user-select: none;
-  border: 1px solid #d9d9d9;
-  border-radius: 999px;
-  transition: background 0.15s ease;
-}
-
-.legend-pill.active {
-  background: #e6f7ff;
-  border-color: #1890ff;
-}
-
-.map-viewport {
-  max-height: 560px;
+.pm-viewport {
+  position: absolute;
+  inset: 0;
   overflow: auto;
-  background: #fafafa;
-  border-radius: 10px;
 }
 
 .map-canvas {
@@ -981,73 +1237,250 @@ watch(
   min-width: 100%;
   padding: 16px;
   background:
-    linear-gradient(rgb(0 0 0 / 2%) 1px, transparent 1px) 0 0 / 100% 22px,
-    linear-gradient(90deg, rgb(0 0 0 / 2%) 1px, transparent 1px) 0 0 / 22px 100%,
-    #fafbfc;
-  border: 1px solid #e8e8e8;
-  border-radius: 10px;
+    linear-gradient(rgb(0 0 0 / 1.4%) 1px, transparent 1px) 0 0 / 100% 26px,
+    linear-gradient(90deg, rgb(0 0 0 / 1.4%) 1px, transparent 1px) 0 0 / 26px
+      100%,
+    #fbfcfa;
   transform-origin: top left;
+}
+
+.pm-placeholder {
+  padding: 80px 0;
+  font-size: 13px;
+  color: #adb5bd;
+  text-align: center;
 }
 
 .map-row {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   align-items: flex-start;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .map-band--road {
-  padding-top: 14px;
-  margin-top: 14px;
-  border-top: 1.5px solid #d9d9d9;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1.5px dashed #dbe2d8;
 }
 
 .row-ruler {
   flex-shrink: 0;
-  width: 34px;
+  width: 40px;
   font-size: 10px;
-  line-height: 48px;
+  line-height: 58px;
   color: #8c8c8c;
   text-align: center;
   user-select: none;
-  opacity: 0.45;
+  opacity: 0.55;
 }
 
 .col-ruler {
   flex-shrink: 0;
-  width: 56px;
+  width: 64px;
   font-size: 10px;
   color: #8c8c8c;
   text-align: center;
   user-select: none;
-  opacity: 0.45;
+  opacity: 0.55;
 }
 
 .plot-slot {
   position: relative;
   z-index: 0;
-  width: 56px;
-  height: 48px;
+  width: 64px;
+  height: 58px;
   cursor: pointer;
-  border-radius: 5px;
-  transition:
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.plot-slot:hover {
-  z-index: 2;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
-  transform: translateY(-1px);
-}
-
-.plot-slot--dimmed {
-  opacity: 0.15;
+  border-radius: 8px;
 }
 
 .plot-slot--empty {
   cursor: default;
-  background: repeating-conic-gradient(#fafafa 0% 25%, transparent 0% 50%);
-  border: 1px dashed #d9d9d9;
+  background: repeating-conic-gradient(#f4f6f3 0% 25%, transparent 0% 50%);
+  border: 1px dashed #e2e6e0;
+}
+
+/* ---- 图例浮卡 ---- */
+.pm-legend-pill {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 5;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #495057;
+  cursor: pointer;
+  background: rgb(255 255 255 / 95%);
+  border: 1px solid rgb(0 0 0 / 8%);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgb(9 42 20 / 12%);
+}
+
+.pm-legend-pill b {
+  font-variant-numeric: tabular-nums;
+}
+
+.pm-legend-card {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  width: 190px;
+  padding: 10px 12px;
+  background: rgb(255 255 255 / 96%);
+  border: 1px solid rgb(0 0 0 / 8%);
+  border-radius: 12px;
+  box-shadow: 0 10px 26px rgb(9 42 20 / 16%);
+  backdrop-filter: blur(8px);
+}
+
+.pm-legend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pm-legend-head button {
+  font-size: 11px;
+  color: #868e96;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.pm-legend-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 6px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.pm-legend-row:hover {
+  background: rgb(0 0 0 / 4%);
+}
+
+.pm-legend-row.active {
+  background: rgb(24 144 255 / 9%);
+}
+
+.pm-legend-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.pm-legend-label {
+  flex: 1;
+  font-size: 12px;
+  color: #495057;
+}
+
+.pm-legend-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #868e96;
+}
+
+.pm-legend-extra {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #868e96;
+  border-top: 1px dashed rgb(0 0 0 / 8%);
+}
+
+/* ---- 筛选激活胶囊 ---- */
+.pm-filter-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #1971c2;
+  background: rgb(208 235 255 / 95%);
+  border: 1px solid rgb(25 113 194 / 30%);
+  border-radius: 999px;
+  transform: translateX(-50%);
+}
+
+.pm-filter-banner button {
+  font-size: 11px;
+  color: #1971c2;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+/* ---- 缩放浮控件 ---- */
+.pm-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pm-zoom button {
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+  line-height: 1;
+  color: #495057;
+  cursor: pointer;
+  background: rgb(255 255 255 / 95%);
+  border: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgb(9 42 20 / 10%);
+}
+
+.pm-zoom button:hover {
+  color: #18a058;
+  border-color: #18a058;
+}
+
+/* ---- 迷你动作条 ---- */
+.pm-actionbar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 14px;
+  background: rgb(255 255 255 / 97%);
+  border: 1px solid rgb(0 0 0 / 8%);
+  border-radius: 999px;
+  box-shadow: 0 8px 22px rgb(9 42 20 / 18%);
+  transform: translateX(-50%);
+}
+
+.pm-actionbar-code {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pm-actionbar-close {
+  font-size: 11px;
+  color: #adb5bd;
+  cursor: pointer;
+  background: none;
+  border: 0;
 }
 </style>
