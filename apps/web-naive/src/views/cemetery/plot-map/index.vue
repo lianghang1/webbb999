@@ -30,7 +30,6 @@ import {
   NRadioGroup,
   NSelect,
   NSpin,
-  NSwitch,
   NTree,
 } from 'naive-ui';
 
@@ -623,9 +622,47 @@ const rowFlash = ref(0);
 let rowFlashTimer: null | ReturnType<typeof setTimeout> = null;
 
 function doJumpRow() {
-  const row = Number.parseInt(jumpRowInput.value, 10);
+  const raw = jumpRowInput.value.trim();
+  if (!raw) return;
+  // 「12-8」/「12:8」定位到具体格位并闪烁；纯数字跳排
+  const pair = raw.match(/^(\d+)\s*[-:、,]\s*(\d+)$/);
+  if (pair) {
+    const row = Number.parseInt(pair[1] ?? '', 10);
+    const col = Number.parseInt(pair[2] ?? '', 10);
+    if (
+      !Number.isFinite(row) ||
+      !Number.isFinite(col) ||
+      row < 1 ||
+      row > maxRow.value ||
+      col < 1 ||
+      col > maxCol.value
+    ) {
+      message.warning(
+        `请输入 1~${maxRow.value} 排、1~${maxCol.value} 号，如 12-8`,
+      );
+      return;
+    }
+    if (scrollToGrid(row, col)) {
+      const plot = getPlot(row, col);
+      if (plot) {
+        flashCode.value = plot.code;
+        if (flashTimer) {
+          clearTimeout(flashTimer);
+        }
+        flashTimer = setTimeout(() => {
+          flashCode.value = '';
+          flashTimer = null;
+        }, 3600);
+      }
+    }
+    jumpRowInput.value = '';
+    return;
+  }
+  const row = Number.parseInt(raw, 10);
   if (!Number.isFinite(row) || row < 1 || row > maxRow.value) {
-    message.warning(`请输入 1 ~ ${maxRow.value} 之间的排号`);
+    message.warning(
+      `请输入 1 ~ ${maxRow.value} 之间的排号，或「排-号」如 12-8`,
+    );
     return;
   }
   if (scrollToGrid(row)) {
@@ -978,13 +1015,7 @@ function onViewportMouseDown(e: MouseEvent) {
   window.addEventListener('mouseup', up);
 }
 
-// ---------------------------------------------------------------- 缩放与价格牌
-
-const showPrice = ref(false);
-/** 缩放过小时自动隐藏碑下价格牌，避免密集重叠 */
-const showPriceEffective = computed(
-  () => showPrice.value && scale.value >= 0.7,
-);
+// ---------------------------------------------------------------- 缩放与 LOD
 
 /** LOD：缩放低于阈值时瓷片退化为状态色块（无碑形 SVG、无组件实例），大墓区最小缩放仍流畅 */
 const COMPACT_SCALE = 0.65;
@@ -1738,7 +1769,6 @@ const sectionPathMap = computed(() => {
                     :position-style="coordPositionStyle(plot)"
                     :rotate="plot.rotation ?? 0"
                     :selected="selectedPlotId === plot.id"
-                    :show-price="viewMode === 'icon' && showPriceEffective"
                     view-mode="icon"
                     @action="runPlotAction(plot)"
                     @click="openDetail(plot)"
@@ -1820,7 +1850,6 @@ const sectionPathMap = computed(() => {
                       :plot="t.plot"
                       :position-style="t.style"
                       :selected="selectedPlotId === t.plot.id"
-                      :show-price="viewMode === 'icon' && showPriceEffective"
                       :view-mode="viewMode"
                       @action="runPlotAction(t.plot)"
                       @click="openDetail(t.plot)"
@@ -1869,10 +1898,6 @@ const sectionPathMap = computed(() => {
                 {{ BUILD_CELL[key]?.label ?? SALE_CELL[key]?.label }}
               </span>
               <span class="pm-legend-count">{{ legendCounts[key] ?? 0 }}</span>
-            </div>
-            <div v-if="viewMode === 'icon'" class="pm-legend-extra">
-              <span>价格牌</span>
-              <NSwitch v-model:value="showPrice" size="small" />
             </div>
           </div>
 
@@ -2029,7 +2054,7 @@ const sectionPathMap = computed(() => {
               v-model="jumpRowInput"
               class="pm-jump-input"
               inputmode="numeric"
-              placeholder="排号"
+              placeholder="排 / 排-号"
               type="text"
               @keydown.enter="doJumpRow"
             />
@@ -2504,18 +2529,6 @@ const sectionPathMap = computed(() => {
   color: #868e96;
 }
 
-.pm-legend-extra {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 6px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: #868e96;
-  border-top: 1px dashed rgb(0 0 0 / 8%);
-}
-
 /* ---- 筛选激活胶囊 ---- */
 .pm-filter-banner {
   position: absolute;
@@ -2562,7 +2575,7 @@ const sectionPathMap = computed(() => {
 }
 
 .pm-jump-input {
-  width: 52px;
+  width: 64px;
   padding: 2px 6px;
   font-size: 12px;
   text-align: center;

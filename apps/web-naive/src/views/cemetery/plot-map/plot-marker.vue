@@ -2,12 +2,12 @@
 import type { CemeteryPlot } from '#/api/cemetery/types';
 
 import PlotCell from './plot-cell.vue';
-import { priceWan } from './plot-status';
 
 /**
- * 格位标记 v4（性能版）：瓷片 + 碑下价格牌。
- * hover 档案卡改为全页单例（plot-hover-card.vue），由父级在
- * mouseenter/mouseleave 时驱动——格位自身不再携带浮层实例。
+ * 格位标记 v4（性能版）：瓷片。
+ * hover 档案卡为全页单例（plot-hover-card.vue），由父级在
+ * mouseenter/mouseleave 时驱动——格位自身不携带浮层实例。
+ * 价格展示走「价格」视图模式（viewMode="price"），不再有碑下价格牌。
  */
 withDefaults(
   defineProps<{
@@ -19,8 +19,6 @@ withDefaults(
     positionStyle?: Record<string, string>;
     /** 选中态（档案抽屉正在查看） */
     selected?: boolean;
-    /** 是否显示碑下价格牌（缩放过小时由父级自动隐藏） */
-    showPrice?: boolean;
     /** 朝向旋转（度） */
     rotate?: number;
     /** 展示模式：图标 / 信息 / 价格 */
@@ -32,7 +30,6 @@ withDefaults(
     positionStyle: () => ({}),
     rotate: 0,
     selected: false,
-    showPrice: false,
     viewMode: 'icon',
   },
 );
@@ -52,12 +49,6 @@ const emit = defineEmits<{ action: []; click: [] }>();
       :style="rotate ? { transform: `rotate(${rotate}deg)` } : undefined"
     >
       <PlotCell :plot="plot" :selected="selected" :view-mode="viewMode" />
-    </div>
-    <div
-      v-if="viewMode === 'icon' && showPrice && plot.price"
-      class="price-badge"
-    >
-      {{ priceWan(plot.price) }}
     </div>
   </div>
 </template>
@@ -114,17 +105,5 @@ const emit = defineEmits<{ action: []; click: [] }>();
 
 .plot-marker-inner {
   display: block;
-}
-
-.price-badge {
-  padding: 1px 5px;
-  margin-top: 2px;
-  font-size: 10px;
-  line-height: 1.25;
-  color: #e8590c;
-  white-space: nowrap;
-  background: rgb(255 244 230 / 92%);
-  border: 1px solid rgb(232 89 12 / 28%);
-  border-radius: 4px;
 }
 </style>
