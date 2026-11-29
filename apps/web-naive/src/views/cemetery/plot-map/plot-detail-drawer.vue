@@ -1,8 +1,10 @@
 <script lang="ts" setup>
+import type { DrawerActions } from './plot-drawer-state';
+
 import type { PlotArchive } from '#/api/cemetery/biz';
 import type { CemeteryPlot } from '#/api/cemetery/types';
 
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
@@ -15,26 +17,10 @@ import {
   updatePlotBuildStatusApi,
 } from '#/api';
 
+import { plotDrawerState } from './plot-drawer-state';
 import { cellColor } from './plot-status';
 
 defineOptions({ name: 'PlotDetailDrawer' });
-
-interface DrawerData {
-  onSuccess?: () => Promise<void> | void;
-  plot: CemeteryPlot;
-  plotTypeName?: string;
-  /** 按状态直发的业务动作（由父级打开对应业务弹窗） */
-  actions?: DrawerActions;
-}
-
-interface DrawerActions {
-  onBury: (plot: CemeteryPlot) => void;
-  onCreateSale: (plot: CemeteryPlot) => void;
-  onPay: (sale: { id: string; orderNo: string; paidAmount: number }) => void;
-  onRelease: (plot: CemeteryPlot) => Promise<void> | void;
-  onRepair: (plot: CemeteryPlot) => void;
-  onSign: (sale: { id: string; orderNo: string; plotCode?: string }) => void;
-}
 
 const BUILD_LABELS: Record<string, string> = {
   built: '已建成',
@@ -65,30 +51,34 @@ const onSuccessRef = ref<(() => Promise<void> | void) | null>(null);
 const loading = ref(false);
 const releasing = ref(false);
 
-const [Drawer, drawerApi] = useVbenDrawer<DrawerData>({
+const [Drawer, drawerApi] = useVbenDrawer({
   class: 'w-[520px]',
   footer: false,
   title: '格位档案',
-  async onOpenChange(isOpen) {
-    if (!isOpen) {
+  // 非阻断模式：无遮罩、点外部不关闭，选墓时可边看档案边点其他格位对比
+  closeOnClickModal: false,
+  modal: false,
+});
+
+// 抽屉打开期间点击其他格位：共享状态变化即切换查看对象（重新拉取档案）
+watch(
+  () => plotDrawerState.data,
+  async (data) => {
+    if (!data) {
       return;
     }
-    const data = drawerApi.getData();
-    plot.value = data?.plot ?? null;
-    plotTypeName.value = data?.plotTypeName ?? '';
-    actionsRef.value = data?.actions ?? null;
-    onSuccessRef.value = data?.onSuccess ?? null;
-    if (!plot.value) {
-      return;
-    }
+    plot.value = data.plot;
+    plotTypeName.value = data.plotTypeName ?? '';
+    actionsRef.value = data.actions ?? null;
+    onSuccessRef.value = data.onSuccess ?? null;
     loading.value = true;
     try {
-      archive.value = await getPlotArchiveApi(plot.value.id);
+      archive.value = await getPlotArchiveApi(data.plot.id);
     } finally {
       loading.value = false;
     }
   },
-});
+);
 
 const status = computed(() => (plot.value ? cellColor(plot.value) : null));
 

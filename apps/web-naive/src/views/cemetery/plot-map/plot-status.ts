@@ -1,34 +1,68 @@
 import type { CemeteryPlot } from '#/api/cemetery/types';
 
-/** 格位「建造×流转」组合的展示色与文案（2D/3D/图例共用） */
+/** 格位「建造×流转」组合的展示色与文案（2D/3D/图例共用，全站唯一色源） */
 export interface CellColor {
   bg: string;
   border: string;
+  /** 碑身填充色（地图瓷片图形用），与 bg 同族的中饱和色 */
+  fill: string;
   label: string;
   text: string;
 }
 
 export const BUILD_CELL: Record<string, CellColor> = {
-  unbuilt: { bg: '#f5f5f5', border: '#d9d9d9', label: '未建', text: '#8c8c8c' },
+  unbuilt: {
+    bg: '#f5f5f5',
+    border: '#d9d9d9',
+    fill: '#adb5bd',
+    label: '未建',
+    text: '#8c8c8c',
+  },
   building: {
     bg: '#fadb14',
     border: '#fadb14',
+    fill: '#fcc419',
     label: '在建',
     text: '#613400',
   },
 };
 
 export const SALE_CELL: Record<string, CellColor> = {
-  idle: { bg: '#52c41a', border: '#52c41a', label: '可售', text: '#fff' },
+  idle: {
+    bg: '#52c41a',
+    border: '#52c41a',
+    fill: '#51cf66',
+    label: '可售',
+    text: '#fff',
+  },
   maintenance: {
     bg: '#f5222d',
     border: '#f5222d',
+    fill: '#ff6b6b',
     label: '维护中',
     text: '#fff',
   },
-  occupied: { bg: '#722ed1', border: '#722ed1', label: '已安葬', text: '#fff' },
-  reserved: { bg: '#fa8c16', border: '#fa8c16', label: '已预订', text: '#fff' },
-  sold: { bg: '#1677ff', border: '#1677ff', label: '已售未安葬', text: '#fff' },
+  occupied: {
+    bg: '#722ed1',
+    border: '#722ed1',
+    fill: '#9775fa',
+    label: '已安葬',
+    text: '#fff',
+  },
+  reserved: {
+    bg: '#fa8c16',
+    border: '#fa8c16',
+    fill: '#ffa94d',
+    label: '已预订',
+    text: '#fff',
+  },
+  sold: {
+    bg: '#1677ff',
+    border: '#1677ff',
+    fill: '#4dabf7',
+    label: '已售未安葬',
+    text: '#fff',
+  },
 };
 
 export const LEGEND_KEYS = [
@@ -59,6 +93,7 @@ export function cellColor(plot: CemeteryPlot): CellColor {
     SALE_CELL[key] ?? {
       bg: '#f5f5f5',
       border: '#d9d9d9',
+      fill: '#adb5bd',
       label: key,
       text: '#8c8c8c',
     }

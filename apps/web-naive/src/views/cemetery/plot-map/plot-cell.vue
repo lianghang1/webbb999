@@ -9,6 +9,7 @@ import { cellColor, priceWan } from './plot-status';
  * 格位瓷片 v3：
  * 64px 圆角瓷片，底色 = 状态色低透明，墓碑图标满色，编号内嵌底部。
  * 三种视图：图标（碑+编号）/ 信息（编号+状态文案）/ 价格（价格+编号）。
+ * 碑身填充色统一来自 plot-status（全站唯一色源）。
  */
 const props = withDefaults(
   defineProps<{
@@ -21,16 +22,6 @@ const props = withDefaults(
   { selected: false, viewMode: 'icon' },
 );
 
-/** 状态 → 碑身填充色（自配色板，中饱和度保证白色刻字条可读） */
-const FILL: Record<string, string> = {
-  idle: '#51cf66',
-  reserved: '#ffa94d',
-  sold: '#4dabf7',
-  occupied: '#9775fa',
-  maintenance: '#ff6b6b',
-  building: '#fcc419',
-};
-
 const cellKey = computed(() => {
   if (props.plot.buildStatus === 'unbuilt') {
     return 'unbuilt';
@@ -41,9 +32,9 @@ const cellKey = computed(() => {
   return props.plot.saleStatus === 'none' ? 'idle' : props.plot.saleStatus;
 });
 
-const fill = computed(() => FILL[cellKey.value] ?? '#adb5bd');
 const isUnbuilt = computed(() => cellKey.value === 'unbuilt');
 const statusColor = computed(() => cellColor(props.plot));
+const fill = computed(() => statusColor.value.fill);
 
 /** 瓷片底 = 状态色低透明（未建保持透明虚线） */
 const tileStyle = computed(() => {

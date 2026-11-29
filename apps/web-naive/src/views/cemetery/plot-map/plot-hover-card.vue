@@ -55,6 +55,10 @@ const priceText = computed(() =>
   props.plot.price ? `¥ ${props.plot.price.toLocaleString('zh-CN')}` : null,
 );
 
+/** 使用人信息拆两行：姓名 / 安葬时间（数据源为「姓名 · 时间 安葬」拼接串） */
+const deceasedMain = computed(() => props.deceasedInfo.split(' · ')[0] ?? '');
+const deceasedSub = computed(() => props.deceasedInfo.split(' · ')[1] ?? '');
+
 const cardStyle = computed(() => ({
   left: `${props.x}px`,
   top: `${props.y}px`,
@@ -109,7 +113,10 @@ const cardStyle = computed(() => ({
 
     <div v-if="deceasedInfo" class="phc-line">
       <span class="phc-k">使用人</span>
-      <span class="phc-v">{{ deceasedInfo }}</span>
+      <span class="phc-v">
+        {{ deceasedMain }}
+        <em v-if="deceasedSub" class="phc-dim">{{ deceasedSub }}</em>
+      </span>
     </div>
 
     <div v-if="applicant" class="phc-line">
@@ -221,6 +228,14 @@ const cardStyle = computed(() => ({
 .phc-v {
   font-weight: 600;
   color: #343a40;
+}
+
+.phc-dim {
+  margin-left: 4px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 400;
+  color: #868e96;
 }
 
 .phc-price-row {
