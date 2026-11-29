@@ -120,10 +120,7 @@ interface NodeStat {
 }
 
 interface StatOption extends TreeOption {
-  isRow?: boolean;
-  row?: number;
   section?: CemeterySection;
-  sectionId?: string;
   stat?: NodeStat;
 }
 
@@ -165,27 +162,7 @@ const treeOptions = computed<StatOption[]>(() => {
   const sectionList = sections.value;
   const plotList = parkPlots.value;
 
-  function rowOptions(section: CemeterySection): StatOption[] {
-    const own = plotList.filter((p) => p.sectionId === section.id);
-    const rows = [...new Set(own.map((p) => p.row))].toSorted((a, b) => a - b);
-    return rows.map((row) => {
-      const rowPlots = own.filter((p) => p.row === row);
-      return {
-        key: `row:${section.id}:${row}`,
-        label: `${row} 排`,
-        isRow: true,
-        row,
-        sectionId: section.id,
-        stat: {
-          total: rowPlots.length,
-          idle: rowPlots.filter(
-            (p) => p.buildStatus === 'built' && p.saleStatus === 'idle',
-          ).length,
-        },
-      };
-    });
-  }
-
+  // 排不是树的层级——树只到墓区；排聚焦走地图行标尺
   function build(section: CemeterySection): StatOption {
     const stat = statOfSection(section, sectionList, plotList, memo);
     const hasChildren = sectionList.some((i) => i.parentId === section.id);
@@ -193,7 +170,7 @@ const treeOptions = computed<StatOption[]>(() => {
       ? sectionList
           .filter((i) => i.parentId === section.id)
           .map((i) => build(i))
-      : rowOptions(section);
+      : undefined;
     return {
       key: section.id,
       label: section.name,
@@ -442,6 +419,16 @@ const filterLabel = computed(() => {
   }
   return parts.join(' + ');
 });
+
+/** 行标尺点击：只看该排（再点取消） */
+function toggleRowFocus(row: number) {
+  if (!selectedSection.value) return;
+  if (rowFocus.value && rowFocus.value.row === row) {
+    rowFocus.value = null;
+    return;
+  }
+  rowFocus.value = { row, sectionId: selectedSection.value.id };
+}
 
 function clearFilters() {
   statusFilter.value = '';
@@ -764,25 +751,6 @@ function onTreeSelect(keys: (number | string)[]) {
   if (!key) {
     return;
   }
-  // 排节点：聚焦该排（再点取消）
-  if (key.startsWith('row:')) {
-    const [, sectionId, rowStr] = key.split(':');
-    const row = Number(rowStr);
-    if (
-      rowFocus.value &&
-      rowFocus.value.sectionId === sectionId &&
-      rowFocus.value.row === row
-    ) {
-      rowFocus.value = null;
-      return;
-    }
-    rowFocus.value = { row, sectionId: sectionId ?? '' };
-    const section = sections.value.find((s) => s.id === sectionId);
-    if (section && section.id !== selectedSection.value?.id) {
-      void selectSection(section);
-    }
-    return;
-  }
   const node = sections.value.find((item) => item.id === key);
   if (!node) {
     return;
@@ -865,7 +833,7 @@ const sectionPathMap = computed(() => {
             title="展开墓区面板"
             @click="panelCollapsed = false"
           >
-            墓区 ›
+            ☰
           </button>
         </template>
       </aside>
@@ -964,7 +932,16 @@ const sectionPathMap = computed(() => {
                     :key="`row-${rowIndex}`"
                     class="map-row"
                   >
-                    <div class="row-ruler">{{ rowIndex }} 排</div>
+                    <div
+                      class="row-ruler"
+                      :class="{
+                        'row-ruler--active': rowFocus?.row === rowIndex,
+                      }"
+                      :title="`只看第 ${rowIndex} 排`"
+                      @click="toggleRowFocus(rowIndex)"
+                    >
+                      {{ rowIndex }} 排
+                    </div>
                     <template
                       v-for="colIndex in maxCol"
                       :key="`${rowIndex}-${colIndex}`"
@@ -1154,13 +1131,11 @@ const sectionPathMap = computed(() => {
   padding: 10px 6px;
   font-size: 12px;
   color: #595959;
-  letter-spacing: 4px;
   white-space: nowrap;
   cursor: pointer;
   background: none;
   border: 1px solid #e8ebe8;
   border-radius: 8px;
-  writing-mode: vertical-lr;
 }
 
 .pm-expand-btn:hover {
@@ -1271,8 +1246,23 @@ const sectionPathMap = computed(() => {
   line-height: 58px;
   color: #8c8c8c;
   text-align: center;
+  cursor: pointer;
   user-select: none;
+  border-radius: 6px;
   opacity: 0.55;
+  transition: all 0.15s ease;
+}
+
+.row-ruler:hover {
+  background: rgb(25 113 194 / 8%);
+  opacity: 1;
+}
+
+.row-ruler--active {
+  font-weight: 700;
+  color: #1971c2;
+  background: rgb(25 113 194 / 12%);
+  opacity: 1;
 }
 
 .col-ruler {
