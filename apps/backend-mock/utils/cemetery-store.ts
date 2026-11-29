@@ -156,8 +156,11 @@ export function updatePark(
   if (index === -1) {
     return null;
   }
-  parks[index] = { ...parks[index]!, ...data };
-  return parks[index];
+  const prev = parks[index];
+  if (!prev) return null;
+  const updated = { ...prev, ...data };
+  parks[index] = updated;
+  return updated;
 }
 
 export function deletePark(id: string) {
@@ -207,8 +210,11 @@ export function updateSection(
   if (index === -1) {
     return null;
   }
-  sections[index] = { ...sections[index]!, ...data };
-  return sections[index];
+  const prev = sections[index];
+  if (!prev) return null;
+  const updated = { ...prev, ...data };
+  sections[index] = updated;
+  return updated;
 }
 
 export function deleteSection(id: string) {
@@ -284,8 +290,11 @@ export function updatePlotType(
   if (index === -1) {
     return null;
   }
-  plotTypes[index] = { ...plotTypes[index]!, ...data };
-  return plotTypes[index];
+  const prev = plotTypes[index];
+  if (!prev) return null;
+  const updated = { ...prev, ...data };
+  plotTypes[index] = updated;
+  return updated;
 }
 
 export function deletePlotType(id: string) {
@@ -348,8 +357,11 @@ function seedPlots(options: {
 
 // 种子：青松陵园 A-1 区「规划 100 座、建成 50 座」示例
 export function seedCemeteryData() {
-  const qingsong = parks[0]!;
-  const hupan = parks[1]!;
+  const qingsong = parks[0];
+  const hupan = parks[1];
+  if (!qingsong || !hupan) {
+    return;
+  }
 
   // 一期（根）
   const phase1 = seedSection({
@@ -414,6 +426,15 @@ export function seedCemeteryData() {
     code: 'ST',
     sort: 1,
   });
+  // 二期 → 压测区（40×50 = 2000 格，性能压测用，状态哈希混布）
+  const stress = seedSection({
+    parkId: qingsong.id,
+    parentId: phase2.id,
+    name: '压测区',
+    code: 'YC',
+    sort: 2,
+    remark: '大墓区性能压测',
+  });
   // 湖畔陵园 → 一期 → 东区
   const hpPhase1 = seedSection({
     parkId: hupan.id,
@@ -430,10 +451,49 @@ export function seedCemeteryData() {
     sort: 1,
   });
 
-  const standardId = plotTypes[0]!.id;
-  const artId = plotTypes[1]!.id;
-  const lawnId = plotTypes[2]!.id;
-  const treeId = plotTypes[3]!.id;
+  const standardType = plotTypes[0];
+  const artType = plotTypes[1];
+  const lawnType = plotTypes[2];
+  const treeType = plotTypes[3];
+  if (!standardType || !artType || !lawnType || !treeType) {
+    return;
+  }
+  const standardId = standardType.id;
+  const artId = artType.id;
+  const lawnId = lawnType.id;
+  const treeId = treeType.id;
+
+  seedPlots({
+    parkId: qingsong.id,
+    section: stress,
+    rows: 40,
+    cols: 50,
+    typeId: standardId,
+    area: 1.2,
+    price: 56_800,
+    resolveState: (row, col) => {
+      const h = (row * 31 + col * 17) % 100;
+      if (h < 5) {
+        return { buildStatus: 'built', saleStatus: 'maintenance' };
+      }
+      if (h < 15) {
+        return { buildStatus: 'built', saleStatus: 'occupied' };
+      }
+      if (h < 30) {
+        return { buildStatus: 'built', saleStatus: 'sold' };
+      }
+      if (h < 45) {
+        return { buildStatus: 'built', saleStatus: 'reserved' };
+      }
+      if (h < 70) {
+        return { buildStatus: 'built', saleStatus: 'idle' };
+      }
+      if (h < 78) {
+        return { buildStatus: 'building', saleStatus: 'none' };
+      }
+      return { buildStatus: 'unbuilt', saleStatus: 'none' };
+    },
+  });
 
   // A-1 区 10×10 = 100：建成 60（状态自然混布）、在建散布 14、未建 26
   seedPlots({
@@ -743,8 +803,11 @@ export function updatePlotSaleStatus(id: string, saleStatus: PlotSaleStatus) {
   if (index === -1) {
     return null;
   }
-  plots[index] = { ...plots[index]!, saleStatus };
-  return plots[index];
+  const prev = plots[index];
+  if (!prev) return null;
+  const updated = { ...prev, saleStatus };
+  plots[index] = updated;
+  return updated;
 }
 
 export function updatePlotBuildStatus(
@@ -755,10 +818,12 @@ export function updatePlotBuildStatus(
   if (index === -1) {
     return null;
   }
-  const current = plots[index]!;
+  const prev = plots[index];
+  if (!prev) return null;
   const saleStatus: PlotSaleStatus = buildStatus === 'built' ? 'idle' : 'none';
-  plots[index] = { ...current, buildStatus, saleStatus };
-  return plots[index];
+  const updated = { ...prev, buildStatus, saleStatus };
+  plots[index] = updated;
+  return updated;
 }
 
 // ---------------------------------------------------------------- 摄像头（AI 监控点位）

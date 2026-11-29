@@ -8,7 +8,15 @@ import type {
   CemeterySection,
 } from '#/api/cemetery/types';
 
-import { computed, h, nextTick, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
@@ -44,6 +52,7 @@ import SaleCreateModal from '../sales/sale-create-modal.vue';
 import SalePaymentModal from '../sales/sale-payment-modal.vue';
 import SaleSignModal from '../sales/sale-sign-modal.vue';
 import PlotDetailDrawer from './plot-detail-drawer.vue';
+import PlotHoverCard from './plot-hover-card.vue';
 import PlotMarker from './plot-marker.vue';
 import {
   BUILD_CELL,
@@ -91,6 +100,54 @@ const scale = ref(1);
 const viewMode = ref<'icon' | 'info' | 'price'>('icon');
 /** 抽屉正在查看的格位（地图蓝环 + 迷你动作条） */
 const selectedPlotId = ref('');
+/** 全局单例 hover 卡（性能：不逐格挂浮层实例） */
+const stageEl = ref<HTMLElement | null>(null);
+const hoverState = ref<null | {
+  flip: boolean;
+  plot: CemeteryPlot;
+  x: number;
+  y: number;
+}>(null);
+let hoverTimer: null | ReturnType<typeof setTimeout> = null;
+
+function showHover(plot: CemeteryPlot, e: MouseEvent) {
+  if (hoverTimer) {
+    clearTimeout(hoverTimer);
+    hoverTimer = null;
+  }
+  const el = e.currentTarget as HTMLElement | null;
+  const stage = stageEl.value;
+  if (!el || !stage) return;
+  const rect = el.getBoundingClientRect();
+  const stageRect = stage.getBoundingClientRect();
+  // 浮卡为 position: fixed，坐标必须基于视口；边界约束仍以 stage 可视范围为准
+  const centerX = rect.left + rect.width / 2;
+  const flip = rect.top < 300;
+  hoverState.value = {
+    plot,
+    x: Math.max(stageRect.left + 150, Math.min(centerX, stageRect.right - 150)),
+    // 未翻转时以瓷片顶部为锚，翻转时以瓷片底部为锚，避免浮卡盖住瓷片自身
+    y: flip ? rect.bottom : rect.top,
+    flip,
+  };
+}
+
+function scheduleHideHover() {
+  if (hoverTimer) {
+    clearTimeout(hoverTimer);
+  }
+  hoverTimer = setTimeout(() => {
+    hoverState.value = null;
+    hoverTimer = null;
+  }, 140);
+}
+
+function keepHover() {
+  if (hoverTimer) {
+    clearTimeout(hoverTimer);
+    hoverTimer = null;
+  }
+}
 
 const plotTypeMap = computed(() => {
   const map = new Map<string, string>();
@@ -374,25 +431,137 @@ function isDimmed(rowIndex: number, colIndex: number): boolean {
   );
 }
 
-/** 每 4 排分为一组，组间留通道 */
-const rowBands = computed<number[][]>(() => {
-  const bands: number[][] = [];
-  for (let start = 1; start <= maxRow.value; start += BAND_SIZE) {
-    const rows: number[] = [];
-    for (
-      let row = start;
-      row < start + BAND_SIZE && row <= maxRow.value;
-      row++
-    ) {
-      rows.push(row);
-    }
-    bands.push(rows);
-  }
-  return bands;
-});
-
 function getPlot(rowIndex: number, colIndex: number): CemeteryPlot | null {
   return plotMap.value.get(`${rowIndex}-${colIndex}`) ?? null;
+}
+
+// ---------------------------------------------------------------- 网格虚拟化（大墓位规模支持）
+
+/** 瓷片布局常量（px）：列宽/行高含 gap，标尺宽，画布内边距 */
+const TILE_W = 64;
+const TILE_H = 58;
+const COL_W = 68; // 64 + gap 4
+const ROW_H = 62; // 58 + gap 4
+const RULER_W = 40;
+const GRID_PAD = 16;
+const BAND_EXTRA = 25.5; // 组间通道（12 padding + 12 margin + 1.5 border）
+
+/** 每排顶部偏移（画布布局坐标，不含 PAD）+ 组间通道补偿 */
+const rowTops = computed<number[]>(() => {
+  const tops: number[] = [];
+  let y = 0;
+  for (let row = 1; row <= maxRow.value; row++) {
+    tops[row] = y;
+    y += ROW_H;
+    if (row % BAND_SIZE === 0 && row < maxRow.value) {
+      y += BAND_EXTRA;
+    }
+  }
+  return tops;
+});
+
+/** 组间通道分隔线（y 坐标，居通道中点） */
+const bandLines = computed<number[]>(() => {
+  const lines: number[] = [];
+  for (let row = BAND_SIZE + 1; row <= maxRow.value; row += BAND_SIZE) {
+    lines.push((rowTops.value[row] ?? 0) - BAND_EXTRA / 2);
+  }
+  return lines;
+});
+
+/** 网格画布布局尺寸（transform 缩放前的真实尺寸） */
+const gridSize = computed(() => {
+  const rowsHeight = (rowTops.value[maxRow.value] ?? 0) + TILE_H;
+  return {
+    w: GRID_PAD * 2 + RULER_W + maxCol.value * COL_W,
+    h: GRID_PAD * 2 + rowsHeight,
+  };
+});
+
+const scrollPos = ref({ top: 0, left: 0 });
+const viewportSize = ref({ w: 960, h: 560 });
+
+function onViewportScroll() {
+  const vp = viewportEl.value;
+  if (!vp) return;
+  scrollPos.value = { top: vp.scrollTop, left: vp.scrollLeft };
+}
+
+/** 可视行集合（含 ±2 行缓冲） */
+const visibleRows = computed<number[]>(() => {
+  if (coordinateMode.value) return [];
+  const top = scrollPos.value.top / scale.value;
+  const bottom = top + viewportSize.value.h / scale.value;
+  const out: number[] = [];
+  for (let row = 1; row <= maxRow.value; row++) {
+    const tileTop = GRID_PAD + (rowTops.value[row] ?? 0);
+    const tileBottom = tileTop + TILE_H;
+    if (tileBottom >= top - ROW_H * 2 && tileTop <= bottom + ROW_H * 2) {
+      out.push(row);
+    }
+  }
+  return out;
+});
+
+/** 可视列集合（含 ±2 列缓冲） */
+const visibleCols = computed<number[]>(() => {
+  if (coordinateMode.value) return [];
+  const left = scrollPos.value.left / scale.value;
+  const right = left + viewportSize.value.w / scale.value;
+  const out: number[] = [];
+  for (let col = 1; col <= maxCol.value; col++) {
+    const tileLeft = GRID_PAD + RULER_W + (col - 1) * COL_W;
+    if (
+      tileLeft + TILE_W >= left - COL_W * 2 &&
+      tileLeft <= right + COL_W * 2
+    ) {
+      out.push(col);
+    }
+  }
+  return out;
+});
+
+/** 可视瓷片（绝对定位样式，含 hover/筛选 dim 判定） */
+const visibleTiles = computed(() => {
+  const out: {
+    dimmed: boolean;
+    plot: CemeteryPlot;
+    style: Record<string, string>;
+  }[] = [];
+  for (const row of visibleRows.value) {
+    for (const col of visibleCols.value) {
+      const plot = getPlot(row, col);
+      if (!plot) continue;
+      out.push({
+        plot,
+        dimmed: isDimmed(row, col),
+        style: {
+          position: 'absolute',
+          left: `${GRID_PAD + RULER_W + (col - 1) * COL_W}px`,
+          top: `${GRID_PAD + (rowTops.value[row] ?? 0)}px`,
+        },
+      });
+    }
+  }
+  return out;
+});
+
+function rowRulerStyle(row: number): Record<string, string> {
+  return {
+    left: '4px',
+    position: 'absolute',
+    top: `${GRID_PAD + (rowTops.value[row] ?? 0)}px`,
+    width: `${RULER_W - 8}px`,
+  };
+}
+
+function colRulerStyle(col: number): Record<string, string> {
+  return {
+    left: `${GRID_PAD + RULER_W + (col - 1) * COL_W}px`,
+    position: 'absolute',
+    top: `${GRID_PAD}px`,
+    width: `${TILE_W}px`,
+  };
 }
 
 // ---------------------------------------------------------------- 父级概览（下级瓦片）
@@ -1041,6 +1210,19 @@ function onSearchPick(value: string) {
     flashCode.value = '';
   }, 3600);
   void nextTick(() => {
+    // 虚拟化下目标格位若不在可视窗口则不会渲染，需先滚入窗口才能看到闪烁高亮
+    if (!coordinateMode.value && plot.row > 0 && plot.col > 0) {
+      const vp = viewportEl.value;
+      if (vp) {
+        const tileX = GRID_PAD + RULER_W + (plot.col - 1) * COL_W;
+        const tileY = GRID_PAD + (rowTops.value[plot.row] ?? 0);
+        vp.scrollTo({
+          left: Math.max(0, tileX - vp.clientWidth / 2 + TILE_W / 2),
+          top: Math.max(0, tileY - vp.clientHeight / 2 + TILE_H / 2),
+          behavior: 'smooth',
+        });
+      }
+    }
     openDetail(plot);
   });
 }
@@ -1209,8 +1391,25 @@ function onTreeSelect(keys: (number | string)[]) {
   void selectSection(node);
 }
 
+let resizeObserver: null | ResizeObserver = null;
+
 onMounted(() => {
   void loadAll();
+  const vp = viewportEl.value;
+  if (vp && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      viewportSize.value = { h: vp.clientHeight, w: vp.clientWidth };
+      void nextTick(measureCanvas);
+    });
+    resizeObserver.observe(vp);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  if (hoverTimer) {
+    clearTimeout(hoverTimer);
+  }
 });
 
 watch(
@@ -1339,10 +1538,11 @@ const sectionPathMap = computed(() => {
           </div>
         </div>
 
-        <div class="pm-stage">
+        <div ref="stageEl" class="pm-stage">
           <div
             ref="viewportEl"
             class="pm-viewport"
+            @scroll.passive="onViewportScroll"
             @wheel.prevent="onWheel"
             @mousedown="onViewportMouseDown"
             @touchstart.prevent="onTouchStart"
@@ -1421,113 +1621,77 @@ const sectionPathMap = computed(() => {
                   <PlotMarker
                     v-for="plot in plots"
                     :key="plot.id"
-                    :applicant="applicantMap.get(plot.id)"
                     :dimmed="isDimmedCoord(plot)"
                     :flash="flashCode === plot.code"
                     :plot="plot"
-                    :plot-type-name="plotTypeMap.get(plot.typeId) ?? '-'"
                     :position-style="coordPositionStyle(plot)"
                     :rotate="plot.rotation ?? 0"
-                    :deceased-info="deceasedInfoMap.get(plot.id) ?? ''"
-                    :section-path="sectionPathMap.get(plot.sectionId) ?? ''"
                     :selected="selectedPlotId === plot.id"
                     :show-price="viewMode === 'icon' && showPriceEffective"
                     view-mode="icon"
                     @action="runPlotAction(plot)"
                     @click="openDetail(plot)"
+                    @mouseenter="showHover(plot, $event)"
+                    @mouseleave="scheduleHideHover"
                   />
                 </div>
-                <!-- 行列网格模式 -->
+                <!-- 行列网格模式（虚拟化：只渲染可视窗口 ± 缓冲） -->
                 <div
                   v-else-if="selectedSection && maxRow > 0"
                   ref="canvasEl"
                   class="map-canvas"
-                  :style="{ transform: `scale(${scale})` }"
+                  :style="{
+                    transform: `scale(${scale})`,
+                    width: `${gridSize.w}px`,
+                    height: `${gridSize.h}px`,
+                  }"
                 >
-                  <div class="map-row">
-                    <div class="row-ruler"></div>
-                    <div
-                      v-for="colIndex in maxCol"
-                      :key="`col-${colIndex}`"
-                      class="col-ruler"
-                    >
-                      {{ colIndex }}
-                    </div>
-                  </div>
+                  <!-- 组间通道分隔线 -->
                   <div
-                    v-for="(band, bandIndex) in rowBands"
-                    :key="`band-${bandIndex}`"
-                    class="map-band"
-                    :class="{ 'map-band--road': bandIndex > 0 }"
+                    v-for="(ly, i) in bandLines"
+                    :key="`bl-${i}`"
+                    class="map-band-line"
+                    :style="{ top: `${GRID_PAD + ly}px` }"
+                  ></div>
+                  <!-- 行标尺（点击只看该排） -->
+                  <div
+                    v-for="row in visibleRows"
+                    :key="`rr-${row}`"
+                    class="row-ruler"
+                    :class="{
+                      'row-ruler--active': rowFocus?.row === row,
+                    }"
+                    :style="rowRulerStyle(row)"
+                    :title="`只看第 ${row} 排`"
+                    @click="toggleRowFocus(row)"
                   >
-                    <div
-                      v-for="rowIndex in band"
-                      :key="`row-${rowIndex}`"
-                      class="map-row"
-                    >
-                      <div
-                        class="row-ruler"
-                        :class="{
-                          'row-ruler--active': rowFocus?.row === rowIndex,
-                        }"
-                        :title="`只看第 ${rowIndex} 排`"
-                        @click="toggleRowFocus(rowIndex)"
-                      >
-                        {{ rowIndex }} 排
-                      </div>
-                      <template
-                        v-for="colIndex in maxCol"
-                        :key="`${rowIndex}-${colIndex}`"
-                      >
-                        <PlotMarker
-                          v-if="getPlot(rowIndex, colIndex)"
-                          :applicant="
-                            applicantMap.get(
-                              getPlot(rowIndex, colIndex)?.id ?? '',
-                            )
-                          "
-                          :dimmed="isDimmed(rowIndex, colIndex)"
-                          :flash="
-                            flashCode === getPlot(rowIndex, colIndex)?.code
-                          "
-                          :plot="getPlot(rowIndex, colIndex) as CemeteryPlot"
-                          :plot-type-name="
-                            plotTypeMap.get(
-                              getPlot(rowIndex, colIndex)?.typeId ?? '',
-                            ) ?? '-'
-                          "
-                          :deceased-info="
-                            deceasedInfoMap.get(
-                              getPlot(rowIndex, colIndex)?.id ?? '',
-                            ) ?? ''
-                          "
-                          :section-path="
-                            sectionPathMap.get(
-                              getPlot(rowIndex, colIndex)?.sectionId ?? '',
-                            ) ?? ''
-                          "
-                          :selected="
-                            selectedPlotId === getPlot(rowIndex, colIndex)?.id
-                          "
-                          :show-price="
-                            viewMode === 'icon' && showPriceEffective
-                          "
-                          :view-mode="viewMode"
-                          @action="
-                            runPlotAction(
-                              getPlot(rowIndex, colIndex) as CemeteryPlot,
-                            )
-                          "
-                          @click="
-                            openDetail(
-                              getPlot(rowIndex, colIndex) as CemeteryPlot,
-                            )
-                          "
-                        />
-                        <div v-else class="plot-slot plot-slot--empty"></div>
-                      </template>
-                    </div>
+                    {{ row }} 排
                   </div>
+                  <!-- 列标尺 -->
+                  <div
+                    v-for="col in visibleCols"
+                    :key="`cr-${col}`"
+                    class="col-ruler"
+                    :style="colRulerStyle(col)"
+                  >
+                    {{ col }}
+                  </div>
+                  <!-- 可视瓷片 -->
+                  <PlotMarker
+                    v-for="t in visibleTiles"
+                    :key="t.plot.id"
+                    :dimmed="t.dimmed"
+                    :flash="flashCode === t.plot.code"
+                    :plot="t.plot"
+                    :position-style="t.style"
+                    :selected="selectedPlotId === t.plot.id"
+                    :show-price="viewMode === 'icon' && showPriceEffective"
+                    :view-mode="viewMode"
+                    @action="runPlotAction(t.plot)"
+                    @click="openDetail(t.plot)"
+                    @mouseenter="showHover(t.plot, $event)"
+                    @mouseleave="scheduleHideHover"
+                  />
                 </div>
                 <div v-else class="pm-placeholder">
                   该墓区暂无格位与下级内容
@@ -1749,6 +1913,23 @@ const sectionPathMap = computed(() => {
               ✕
             </button>
           </div>
+
+          <!-- 全局单例 hover 档案卡 -->
+          <PlotHoverCard
+            v-if="hoverState"
+            :applicant="applicantMap.get(hoverState.plot.id) ?? ''"
+            :deceased-info="deceasedInfoMap.get(hoverState.plot.id) ?? ''"
+            :flip="hoverState.flip"
+            :plot="hoverState.plot"
+            :plot-type-name="plotTypeMap.get(hoverState.plot.typeId) ?? '-'"
+            :section-path="sectionPathMap.get(hoverState.plot.sectionId) ?? ''"
+            :x="hoverState.x"
+            :y="hoverState.y"
+            @mouseenter="keepHover"
+            @mouseleave="scheduleHideHover"
+            @action="runPlotAction(hoverState.plot)"
+            @open="openDetail(hoverState.plot)"
+          />
         </div>
       </section>
 
@@ -1912,9 +2093,12 @@ const sectionPathMap = computed(() => {
   display: inline-block;
   min-width: 100%;
   padding: 16px;
+
+  /* 空位不渲染 DOM 后由背景承担格纹：起点对齐首格左上（PAD+RULER_W=56 / PAD=16），节奏 68×62。
+     组间通道（BAND_EXTRA）会让后续行的背景线与瓷片错开，通道自身有 .map-band-line 标示。 */
   background:
-    linear-gradient(rgb(0 0 0 / 1.4%) 1px, transparent 1px) 0 0 / 100% 26px,
-    linear-gradient(90deg, rgb(0 0 0 / 1.4%) 1px, transparent 1px) 0 0 / 26px
+    linear-gradient(rgb(0 0 0 / 1.4%) 1px, transparent 1px) 0 16px / 100% 62px,
+    linear-gradient(90deg, rgb(0 0 0 / 1.4%) 1px, transparent 1px) 56px 0 / 68px
       100%,
     #fbfcfa;
   transform-origin: top left;
@@ -1984,22 +2168,15 @@ const sectionPathMap = computed(() => {
   text-align: center;
 }
 
-.map-row {
-  display: flex;
-  gap: 4px;
-  align-items: flex-start;
-  margin-bottom: 4px;
-}
-
-.map-band--road {
-  padding-top: 12px;
-  margin-top: 12px;
+.map-band-line {
+  position: absolute;
+  right: 10px;
+  left: 10px;
   border-top: 1.5px dashed #dbe2d8;
 }
 
 .row-ruler {
-  flex-shrink: 0;
-  width: 40px;
+  height: 58px;
   font-size: 10px;
   line-height: 58px;
   color: #8c8c8c;
@@ -2024,9 +2201,9 @@ const sectionPathMap = computed(() => {
 }
 
 .col-ruler {
-  flex-shrink: 0;
   width: 64px;
   font-size: 10px;
+  line-height: 16px;
   color: #8c8c8c;
   text-align: center;
   user-select: none;
@@ -2040,12 +2217,6 @@ const sectionPathMap = computed(() => {
   height: 58px;
   cursor: pointer;
   border-radius: 8px;
-}
-
-.plot-slot--empty {
-  cursor: default;
-  background: repeating-conic-gradient(#f4f6f3 0% 25%, transparent 0% 50%);
-  border: 1px dashed #e2e6e0;
 }
 
 /* ---- 图例浮卡 ---- */
