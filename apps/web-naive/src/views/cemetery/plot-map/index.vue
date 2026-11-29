@@ -108,44 +108,74 @@ const hoverState = ref<null | {
   x: number;
   y: number;
 }>(null);
-let hoverTimer: null | ReturnType<typeof setTimeout> = null;
+/** 意图延迟：停留超过该时长才弹卡，快速扫过不触发，避免横向查找时被浮卡干扰 */
+const HOVER_SHOW_DELAY = 180;
+const HOVER_HIDE_DELAY = 140;
+let showTimer: null | ReturnType<typeof setTimeout> = null;
+let hideTimer: null | ReturnType<typeof setTimeout> = null;
 
-function showHover(plot: CemeteryPlot, e: MouseEvent) {
-  if (hoverTimer) {
-    clearTimeout(hoverTimer);
-    hoverTimer = null;
+/** 取消待显示与待隐藏（平移/缩放/卸载时调用，防止浮卡残留） */
+function clearHoverTimers() {
+  if (showTimer) {
+    clearTimeout(showTimer);
+    showTimer = null;
   }
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+  }
+}
+
+function showHover(plot: CemeteryPlot, e: MouseEvent, dimmed = false) {
+  clearHoverTimers();
+  // 置灰墓位（排聚焦/筛选未命中）静默：不弹卡不抢焦点
+  if (dimmed) return;
   const el = e.currentTarget as HTMLElement | null;
   const stage = stageEl.value;
   if (!el || !stage) return;
-  const rect = el.getBoundingClientRect();
-  const stageRect = stage.getBoundingClientRect();
-  // 浮卡为 position: fixed，坐标必须基于视口；边界约束仍以 stage 可视范围为准
-  const centerX = rect.left + rect.width / 2;
-  const flip = rect.top < 300;
-  hoverState.value = {
-    plot,
-    x: Math.max(stageRect.left + 150, Math.min(centerX, stageRect.right - 150)),
-    // 未翻转时以瓷片顶部为锚，翻转时以瓷片底部为锚，避免浮卡盖住瓷片自身
-    y: flip ? rect.bottom : rect.top,
-    flip,
-  };
+  showTimer = setTimeout(() => {
+    showTimer = null;
+    if (!el.isConnected) return;
+    const rect = el.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    // 浮卡为 position: fixed，坐标必须基于视口；边界约束仍以 stage 可视范围为准
+    const centerX = rect.left + rect.width / 2;
+    const flip = rect.top < 300;
+    hoverState.value = {
+      plot,
+      x: Math.max(
+        stageRect.left + 150,
+        Math.min(centerX, stageRect.right - 150),
+      ),
+      // 未翻转时以瓷片顶部为锚，翻转时以瓷片底部为锚，避免浮卡盖住瓷片自身
+      y: flip ? rect.bottom : rect.top,
+      flip,
+    };
+  }, HOVER_SHOW_DELAY);
 }
 
 function scheduleHideHover() {
-  if (hoverTimer) {
-    clearTimeout(hoverTimer);
+  if (showTimer) {
+    clearTimeout(showTimer);
+    showTimer = null;
   }
-  hoverTimer = setTimeout(() => {
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+  }
+  hideTimer = setTimeout(() => {
+    hideTimer = null;
     hoverState.value = null;
-    hoverTimer = null;
-  }, 140);
+  }, HOVER_HIDE_DELAY);
 }
 
 function keepHover() {
-  if (hoverTimer) {
-    clearTimeout(hoverTimer);
-    hoverTimer = null;
+  if (showTimer) {
+    clearTimeout(showTimer);
+    showTimer = null;
+  }
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
   }
 }
 
@@ -564,6 +594,78 @@ function colRulerStyle(col: number): Record<string, string> {
   };
 }
 
+/** 将目标排（可选列）滚动到视口中央；虚拟化下不在窗口内的格位不会渲染，必须先滚入 */
+function scrollToGrid(row: number, col = 0): boolean {
+  if (coordinateMode.value || row < 1 || row > maxRow.value) return false;
+  const vp = viewportEl.value;
+  if (!vp) return false;
+  const tileX = GRID_PAD + RULER_W + (col > 0 ? (col - 1) * COL_W : 0);
+  const tileY = GRID_PAD + (rowTops.value[row] ?? 0);
+  vp.scrollTo({
+    left: Math.max(0, tileX - vp.clientWidth / 2 + (col > 0 ? TILE_W / 2 : 0)),
+    top: Math.max(0, tileY - vp.clientHeight / 2 + TILE_H / 2),
+    behavior: 'smooth',
+  });
+  return true;
+}
+
+// ---------------------------------------------------------------- 跳至排导航（大墓区快速定位）
+
+const jumpRowInput = ref('');
+/** 跳排后的临时高亮（区别于「只看该排」的 rowFocus，不影响置灰） */
+const rowFlash = ref(0);
+let rowFlashTimer: null | ReturnType<typeof setTimeout> = null;
+
+function doJumpRow() {
+  const row = Number.parseInt(jumpRowInput.value, 10);
+  if (!Number.isFinite(row) || row < 1 || row > maxRow.value) {
+    message.warning(`请输入 1 ~ ${maxRow.value} 之间的排号`);
+    return;
+  }
+  if (scrollToGrid(row)) {
+    rowFlash.value = row;
+    if (rowFlashTimer) {
+      clearTimeout(rowFlashTimer);
+    }
+    rowFlashTimer = setTimeout(() => {
+      rowFlash.value = 0;
+      rowFlashTimer = null;
+    }, 2600);
+  }
+  jumpRowInput.value = '';
+}
+
+// ---------------------------------------------------------------- 键盘方向键平移
+
+const PAN_STEP = 120;
+
+function onWindowKeydown(e: KeyboardEvent) {
+  if (!selectedSection.value) return;
+  const target = e.target as HTMLElement;
+  // 输入控件聚焦时不劫持方向键
+  if (target.closest('input, textarea, select, [contenteditable="true"]')) {
+    return;
+  }
+  const vp = viewportEl.value;
+  if (!vp) return;
+  let dx = 0;
+  let dy = 0;
+  if (e.key === 'ArrowLeft') {
+    dx = -PAN_STEP;
+  } else if (e.key === 'ArrowRight') {
+    dx = PAN_STEP;
+  } else if (e.key === 'ArrowUp') {
+    dy = -PAN_STEP;
+  } else if (e.key === 'ArrowDown') {
+    dy = PAN_STEP;
+  } else {
+    return;
+  }
+  e.preventDefault();
+  clearHoverTimers();
+  vp.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
+}
+
 // ---------------------------------------------------------------- 父级概览（下级瓦片）
 
 function collectDescendantIds(section: CemeterySection): Set<string> {
@@ -845,6 +947,9 @@ function onViewportMouseDown(e: MouseEvent) {
     if (!panState.active && Math.hypot(dx, dy) > 5) {
       panState.active = true;
       vp.classList.add('panning');
+      // 拖拽平移开始：取消悬停意图并收起浮卡，避免跟随滚动残影
+      clearHoverTimers();
+      hoverState.value = null;
     }
     if (panState.active) {
       vp.scrollLeft = panState.sl - dx;
@@ -1138,6 +1243,9 @@ function onWheel(e: WheelEvent) {
     Math.max(0.4, Math.round(old * factor * 100) / 100),
   );
   if (next === old) return;
+  // 缩放会整体位移内容：取消悬停意图并收起浮卡
+  clearHoverTimers();
+  hoverState.value = null;
   scale.value = next;
   // 按比例平移滚动位置，近似保持光标下的内容
   const ratio = next / old;
@@ -1211,18 +1319,7 @@ function onSearchPick(value: string) {
   }, 3600);
   void nextTick(() => {
     // 虚拟化下目标格位若不在可视窗口则不会渲染，需先滚入窗口才能看到闪烁高亮
-    if (!coordinateMode.value && plot.row > 0 && plot.col > 0) {
-      const vp = viewportEl.value;
-      if (vp) {
-        const tileX = GRID_PAD + RULER_W + (plot.col - 1) * COL_W;
-        const tileY = GRID_PAD + (rowTops.value[plot.row] ?? 0);
-        vp.scrollTo({
-          left: Math.max(0, tileX - vp.clientWidth / 2 + TILE_W / 2),
-          top: Math.max(0, tileY - vp.clientHeight / 2 + TILE_H / 2),
-          behavior: 'smooth',
-        });
-      }
-    }
+    scrollToGrid(plot.row, plot.col);
     openDetail(plot);
   });
 }
@@ -1395,6 +1492,7 @@ let resizeObserver: null | ResizeObserver = null;
 
 onMounted(() => {
   void loadAll();
+  window.addEventListener('keydown', onWindowKeydown);
   const vp = viewportEl.value;
   if (vp && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
@@ -1407,8 +1505,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
-  if (hoverTimer) {
-    clearTimeout(hoverTimer);
+  window.removeEventListener('keydown', onWindowKeydown);
+  clearHoverTimers();
+  hoverState.value = null;
+  if (rowFlashTimer) {
+    clearTimeout(rowFlashTimer);
   }
 });
 
@@ -1631,7 +1732,7 @@ const sectionPathMap = computed(() => {
                     view-mode="icon"
                     @action="runPlotAction(plot)"
                     @click="openDetail(plot)"
-                    @mouseenter="showHover(plot, $event)"
+                    @mouseenter="showHover(plot, $event, isDimmedCoord(plot))"
                     @mouseleave="scheduleHideHover"
                   />
                 </div>
@@ -1660,6 +1761,7 @@ const sectionPathMap = computed(() => {
                     class="row-ruler"
                     :class="{
                       'row-ruler--active': rowFocus?.row === row,
+                      'row-ruler--flash': rowFlash === row,
                     }"
                     :style="rowRulerStyle(row)"
                     :title="`只看第 ${row} 排`"
@@ -1689,7 +1791,7 @@ const sectionPathMap = computed(() => {
                     :view-mode="viewMode"
                     @action="runPlotAction(t.plot)"
                     @click="openDetail(t.plot)"
-                    @mouseenter="showHover(t.plot, $event)"
+                    @mouseenter="showHover(t.plot, $event, t.dimmed)"
                     @mouseleave="scheduleHideHover"
                   />
                 </div>
@@ -1884,6 +1986,20 @@ const sectionPathMap = computed(() => {
           <div v-if="filterActive" class="pm-filter-banner">
             已筛选：{{ filterLabel }} · {{ filteredKeys?.size ?? 0 }} 位
             <button @click="clearFilters">✕ 清除</button>
+          </div>
+
+          <!-- 跳至排导航（大墓区快速定位） -->
+          <div v-if="selectedSection && maxRow > 0" class="pm-jump">
+            <span>跳至</span>
+            <input
+              v-model="jumpRowInput"
+              class="pm-jump-input"
+              inputmode="numeric"
+              placeholder="排号"
+              type="text"
+              @keydown.enter="doJumpRow"
+            />
+            <span>排</span>
           </div>
 
           <!-- 缩放浮控件 -->
@@ -2200,6 +2316,13 @@ const sectionPathMap = computed(() => {
   opacity: 1;
 }
 
+.row-ruler--flash {
+  font-weight: 700;
+  color: #087f5b;
+  background: rgb(24 160 88 / 16%);
+  opacity: 1;
+}
+
 .col-ruler {
   width: 64px;
   font-size: 10px;
@@ -2342,6 +2465,39 @@ const sectionPathMap = computed(() => {
   cursor: pointer;
   background: none;
   border: 0;
+}
+
+/* ---- 跳至排导航 ---- */
+.pm-jump {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #495057;
+  user-select: none;
+  background: rgb(255 255 255 / 95%);
+  border: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgb(9 42 20 / 10%);
+}
+
+.pm-jump-input {
+  width: 52px;
+  padding: 2px 6px;
+  font-size: 12px;
+  text-align: center;
+  outline: none;
+  border: 1px solid rgb(0 0 0 / 12%);
+  border-radius: 4px;
+}
+
+.pm-jump-input:focus {
+  border-color: #18a058;
 }
 
 /* ---- 缩放浮控件 ---- */
@@ -2568,6 +2724,7 @@ const sectionPathMap = computed(() => {
   .pm-recommend-card,
   .pm-recent-card,
   .pm-filter-banner,
+  .pm-jump,
   .pm-zoom,
   .pm-actionbar {
     display: none !important;
