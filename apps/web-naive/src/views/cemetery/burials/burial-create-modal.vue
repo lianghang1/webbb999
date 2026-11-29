@@ -17,6 +17,8 @@ defineOptions({ name: 'BurialCreateModal' });
 
 interface ModalData {
   onSuccess?: () => Promise<void> | void;
+  /** 从格位档案发起：预选格位 */
+  plotId?: string;
 }
 
 const store = useCemeteryStore();
@@ -88,6 +90,7 @@ onMounted(async () => {
     getCustomerListApi(),
     getDeceasedListApi(),
   ]);
+  const preselect = modalApi.getData()?.plotId;
   await formApi.updateSchema([
     {
       componentProps: {
@@ -95,6 +98,7 @@ onMounted(async () => {
         placeholder: '仅显示已售未安葬格位',
       },
       fieldName: 'plotId',
+      defaultValue: preselect,
     },
     {
       componentProps: {

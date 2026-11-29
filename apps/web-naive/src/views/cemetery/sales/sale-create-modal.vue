@@ -11,6 +11,8 @@ defineOptions({ name: 'SaleCreateModal' });
 
 interface ModalData {
   onSuccess?: () => Promise<void> | void;
+  /** 从格位档案发起：预选格位 */
+  plotId?: string;
 }
 
 const store = useCemeteryStore();
@@ -93,7 +95,11 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
         fieldName: 'customerId',
       },
     ]);
-    await formApi.setValues({ deposit: undefined, plotId: undefined });
+    const preselect = modalApi.getData()?.plotId;
+    await formApi.setValues({
+      deposit: undefined,
+      plotId: preselect ?? undefined,
+    });
   },
 });
 </script>

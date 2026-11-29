@@ -35,3 +35,13 @@ export async function getParkStatsApi(parkId: string) {
     params: { parkId },
   });
 }
+
+/** 解除维护（维护中 → 可售） */
+export async function releasePlotMaintenanceApi(id: string) {
+  return requestClient.post<CemeteryPlot>(
+    `/mock/cemetery/plots/${id}/sale-status`,
+    {
+      saleStatus: 'idle',
+    },
+  );
+}

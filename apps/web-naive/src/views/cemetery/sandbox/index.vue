@@ -467,6 +467,22 @@ function goSection(section: CemeterySection) {
   });
 }
 
+/** HUD 卡片下钻 */
+function goPlotMapStatus(status: string) {
+  router.push({
+    path: '/cemetery/plot-map',
+    query: { status },
+  });
+}
+
+function goSales() {
+  router.push('/cemetery/sales');
+}
+
+function goFees() {
+  router.push('/cemetery/maintenance-fees');
+}
+
 async function loadAll() {
   loading.value = true;
   try {
@@ -537,7 +553,7 @@ function parentLabel(section: CemeterySection) {
             <div class="hud-num">{{ todayVisit.toLocaleString() }}</div>
             <div class="hud-label">今日祭扫人流</div>
           </div>
-          <div class="hud-card">
+          <div class="hud-card hud-card--link" @click="goSales">
             <div class="hud-num">{{ saleCount }}</div>
             <div class="hud-label">业务单据</div>
           </div>
@@ -551,7 +567,10 @@ function parentLabel(section: CemeterySection) {
             </div>
             <div class="hud-label">销售率</div>
           </div>
-          <div class="hud-card">
+          <div
+            class="hud-card hud-card--link"
+            @click="goPlotMapStatus('maintenance')"
+          >
             <div
               class="hud-num"
               :style="{ color: alarmCount ? '#f08c00' : '#18a058' }"
@@ -560,7 +579,7 @@ function parentLabel(section: CemeterySection) {
             </div>
             <div class="hud-label">维护告警</div>
           </div>
-          <div class="hud-card">
+          <div class="hud-card hud-card--link" @click="goFees">
             <div
               class="hud-num"
               :style="{ color: dueSoonCount ? '#e8590c' : '#868e96' }"
@@ -936,6 +955,18 @@ function parentLabel(section: CemeterySection) {
   border: 1px solid rgb(0 0 0 / 7%);
   border-radius: 12px;
   box-shadow: 0 4px 14px rgb(9 42 20 / 6%);
+}
+
+.hud-card--link {
+  cursor: pointer;
+  transition:
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.hud-card--link:hover {
+  box-shadow: 0 8px 20px rgb(9 42 20 / 14%);
+  transform: translateY(-2px);
 }
 
 .hud-num {

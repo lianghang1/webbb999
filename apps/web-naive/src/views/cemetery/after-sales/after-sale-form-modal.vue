@@ -13,6 +13,8 @@ defineOptions({ name: 'AfterSaleFormModal' });
 
 interface ModalData {
   onSuccess?: () => Promise<void> | void;
+  /** 从格位档案发起：预选格位 */
+  plotId?: string;
 }
 
 const store = useCemeteryStore();
@@ -89,8 +91,10 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
 onMounted(async () => {
   await store.ensureParks();
   const plots = await getPlotListApi({ parkId: store.currentParkId });
+  const preselect = modalApi.getData()?.plotId;
   await formApi.updateSchema([
     {
+      defaultValue: preselect,
       componentProps: {
         options: plots
           .filter((p: any) => p.buildStatus === 'built')

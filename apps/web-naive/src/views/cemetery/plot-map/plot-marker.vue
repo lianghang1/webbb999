@@ -14,10 +14,14 @@ import { cellColor, priceWan, statusTagType } from './plot-status';
  */
 defineProps<{
   dimmed?: boolean;
+  /** 定位闪烁高亮（全局搜索定位时） */
+  flash?: boolean;
   plot: CemeteryPlot;
   plotTypeName?: string;
   /** 坐标布局模式的附加定位样式 */
   positionStyle?: Record<string, string>;
+  /** 申请人（已预订/已售/已安葬时显示） */
+  applicant?: string;
   /** 是否显示碑下价格牌（缩放过小时由父级自动隐藏） */
   showPrice?: boolean;
   /** 朝向旋转（度） */
@@ -42,7 +46,7 @@ const GLASS_STYLE = {
     <template #trigger>
       <div
         class="plot-slot"
-        :class="{ 'plot-slot--dimmed': dimmed }"
+        :class="{ 'plot-slot--dimmed': dimmed, 'plot-slot--flash': flash }"
         :style="positionStyle"
         @click="emit('click')"
       >
@@ -71,6 +75,10 @@ const GLASS_STYLE = {
         <span>{{ cryptCountLabel(plot.cryptCount) }}</span>
         <span>位置</span>
         <span>第 {{ plot.row }} 排 / 第 {{ plot.col }} 号</span>
+        <template v-if="applicant">
+          <span>申请人</span>
+          <span class="font-medium">{{ applicant }}</span>
+        </template>
         <template v-if="plot.posX !== undefined && plot.posY !== undefined">
           <span>坐标</span>
           <span>X {{ plot.posX }} / Y {{ plot.posY }}</span>
@@ -116,6 +124,32 @@ const GLASS_STYLE = {
 
 .plot-slot--dimmed {
   opacity: 0.18;
+}
+
+.plot-slot--flash {
+  z-index: 3;
+}
+
+.plot-slot--flash::after {
+  position: absolute;
+  inset: -3px;
+  pointer-events: none;
+  content: '';
+  border: 2.5px solid #18a058;
+  border-radius: 8px;
+  animation: slot-flash 1.1s ease-out 3;
+}
+
+@keyframes slot-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgb(24 160 88 / 55%);
+    opacity: 1;
+  }
+
+  100% {
+    box-shadow: 0 0 0 10px rgb(24 160 88 / 0%);
+    opacity: 0.65;
+  }
 }
 
 .plot-marker-inner {

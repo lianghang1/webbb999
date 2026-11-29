@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { TreeOption } from 'naive-ui';
 
+import type { CemeterySale } from '#/api/cemetery/biz';
 import type {
   CemeteryParkStats,
   CemeteryPlot,
@@ -8,10 +9,10 @@ import type {
   CemeterySection,
 } from '#/api/cemetery/types';
 
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { Page, useVbenDrawer } from '@vben/common-ui';
+import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
 import {
   NButton,
@@ -26,18 +27,28 @@ import {
   NTree,
 } from 'naive-ui';
 
+import { message } from '#/adapter/naive';
 import {
+  getCustomerListApi,
   getParkStatsApi,
   getPlotListApi,
   getPlotTypeListApi,
+  getSaleListApi,
   getSectionListApi,
+  releasePlotMaintenanceApi,
 } from '#/api';
 import { useCemeteryStore } from '#/store';
 
+import AfterSaleFormModal from '../after-sales/after-sale-form-modal.vue';
+import BurialCreateModal from '../burials/burial-create-modal.vue';
+import SaleCreateModal from '../sales/sale-create-modal.vue';
+import SalePaymentModal from '../sales/sale-payment-modal.vue';
+import SaleSignModal from '../sales/sale-sign-modal.vue';
 import PlotDetailDrawer from './plot-detail-drawer.vue';
 import PlotMarker from './plot-marker.vue';
 import {
   BUILD_CELL,
+  cellColor,
   cellKey,
   LEGEND_KEYS,
   PRICE_TIER,
@@ -67,6 +78,18 @@ const parkPlots = ref<CemeteryPlot[]>([]);
 const plots = ref<CemeteryPlot[]>([]);
 const plotTypes = ref<CemeteryPlotType[]>([]);
 const stats = ref<CemeteryParkStats | null>(null);
+/** 整园销售单（申请人展示 / 全局搜索用） */
+const saleList = ref<CemeterySale[]>([]);
+const customers = ref<{ id: string; name: string; phone: string }[]>([]);
+/** plotId → 申请人姓名 */
+const applicantMap = computed(() => {
+  const map = new Map<string, string>();
+  for (const sale of saleList.value) {
+    if (sale.status === 'refunded' || !sale.plotId) continue;
+    map.set(sale.plotId, sale.customerName ?? '');
+  }
+  return map;
+});
 const selectedSection = ref<CemeterySection | null>(null);
 const statusFilter = ref('');
 const scale = ref(1);
@@ -293,6 +316,27 @@ function toggleLegendFilter(key: string) {
   statusFilter.value = statusFilter.value === key ? '' : key;
 }
 
+/** 统计横幅点击 → 筛选对应状态 */
+const STAT_LABEL_KEY: Record<string, string> = {
+  已安葬: 'occupied',
+  已售未安葬: 'sold',
+  已预订: 'reserved',
+  可售: 'idle',
+  未建: 'unbuilt',
+  维护中: 'maintenance',
+  在建: 'building',
+};
+
+function statKeyOf(label: string) {
+  return STAT_LABEL_KEY[label] ?? '';
+}
+
+function toggleStatFilter(label: string) {
+  const key = statKeyOf(label);
+  if (!key) return;
+  toggleLegendFilter(key);
+}
+
 function zoomIn() {
   scale.value = Math.min(2, Math.round((scale.value + 0.15) * 100) / 100);
 }
@@ -307,6 +351,23 @@ function resetZoom() {
 
 const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
   connectedComponent: PlotDetailDrawer,
+});
+
+// ---- 业务弹窗（从格位档案直接发起，无需跳页） ----
+const [CreateSaleModal, saleCreateModalApi] = useVbenModal({
+  connectedComponent: SaleCreateModal,
+});
+const [SignSaleModal, saleSignModalApi] = useVbenModal({
+  connectedComponent: SaleSignModal,
+});
+const [PaySaleModal, salePaymentModalApi] = useVbenModal({
+  connectedComponent: SalePaymentModal,
+});
+const [BuryModal, burialModalApi] = useVbenModal({
+  connectedComponent: BurialCreateModal,
+});
+const [RepairModal, repairModalApi] = useVbenModal({
+  connectedComponent: AfterSaleFormModal,
 });
 
 function firstLeafOption(options: TreeOption[]): null | TreeOption {
@@ -328,19 +389,29 @@ async function loadAll() {
   try {
     await store.ensureParks();
     const parkId = store.currentParkId;
-    const [sectionList, plotList, statsData, typeList] = await Promise.all([
-      getSectionListApi(parkId),
-      getPlotListApi({ parkId }),
-      getParkStatsApi(parkId),
-      getPlotTypeListApi(),
-    ]);
+    const [sectionList, plotList, statsData, typeList, sales, customerList] =
+      await Promise.all([
+        getSectionListApi(parkId),
+        getPlotListApi({ parkId }),
+        getParkStatsApi(parkId),
+        getPlotTypeListApi(),
+        getSaleListApi({ parkId }),
+        getCustomerListApi(),
+      ]);
     sections.value = sectionList;
     parkPlots.value = plotList;
     stats.value = statsData;
     plotTypes.value = typeList;
+    saleList.value = sales;
+    customers.value = customerList;
     // 沙盘/卡片墙跳转携带 ?section=编码 时预选指定墓区，否则选第一个叶子
     selectedSection.value = null;
     plots.value = [];
+    // ?status= 从沙盘 HUD 下钻时直接激活筛选
+    const wantedStatus = route.query.status;
+    if (typeof wantedStatus === 'string' && wantedStatus) {
+      statusFilter.value = wantedStatus;
+    }
     const wantedCode = route.query.section;
     const wanted =
       typeof wantedCode === 'string' && wantedCode
@@ -393,8 +464,145 @@ function openDetail(plot: CemeteryPlot) {
     },
     plot: { ...plot },
     plotTypeName: plotTypeMap.value.get(plot.typeId) ?? plot.typeId,
+    actions: {
+      onCreateSale: (target: CemeteryPlot) => {
+        saleCreateModalApi.setData({
+          plotId: target.id,
+          onSuccess: refreshAfterAction,
+        });
+        saleCreateModalApi.open();
+      },
+      onSign: (sale: CemeterySale) => {
+        saleSignModalApi.setData({
+          record: {
+            id: sale.id,
+            orderNo: sale.orderNo,
+            plotCode: sale.plotCode ?? '',
+          },
+          onSuccess: refreshAfterAction,
+        });
+        saleSignModalApi.open();
+      },
+      onPay: (sale: CemeterySale) => {
+        salePaymentModalApi.setData({
+          record: {
+            id: sale.id,
+            orderNo: sale.orderNo,
+            paidAmount: sale.paidAmount,
+          },
+          onSuccess: refreshAfterAction,
+        });
+        salePaymentModalApi.open();
+      },
+      onBury: (target: CemeteryPlot) => {
+        burialModalApi.setData({
+          plotId: target.id,
+          onSuccess: refreshAfterAction,
+        });
+        burialModalApi.open();
+      },
+      onRepair: (target: CemeteryPlot) => {
+        repairModalApi.setData({
+          plotId: target.id,
+          onSuccess: refreshAfterAction,
+        });
+        repairModalApi.open();
+      },
+      onRelease: async (target: CemeteryPlot) => {
+        await releasePlotMaintenanceApi(target.id);
+        message.success('已解除维护，格位回到可售');
+        await refreshAfterAction();
+      },
+    },
   });
   detailDrawerApi.open();
+}
+
+/** 业务动作完成后：刷新缓存 / 统计 / 重新拉销售单 */
+async function refreshAfterAction() {
+  await store.ensureParks();
+  const parkId = store.currentParkId;
+  const [plotList, statsData, sales] = await Promise.all([
+    getPlotListApi({ parkId }),
+    getParkStatsApi(parkId),
+    getSaleListApi({ parkId }),
+  ]);
+  parkPlots.value = plotList;
+  stats.value = statsData;
+  saleList.value = sales;
+  if (selectedSection.value) {
+    await selectSection(selectedSection.value);
+  }
+}
+
+// ---------------------------------------------------------------- 全局搜索定位
+
+const flashCode = ref('');
+let flashTimer: null | ReturnType<typeof setTimeout> = null;
+
+interface SearchItem {
+  label: string;
+  value: string;
+}
+
+/**
+ * 搜索候选池：格位编号（任意墓区）+ 全部客户（来自客户管理）。
+ * 有销售单的客户定位到其格位；无单客户点击给出明确提示。
+ */
+const searchPool = computed<SearchItem[]>(() => {
+  const items: SearchItem[] = [];
+  for (const plot of parkPlots.value) {
+    items.push({
+      value: plot.id,
+      label: `格位 ${plot.code}（${plot.row}排${plot.col}号）· ${cellColor(plot).label}`,
+    });
+  }
+  // customerId → 最新有效销售单
+  const saleByCustomer = new Map<string, CemeterySale>();
+  for (const sale of saleList.value) {
+    if (!sale.plotId || sale.status === 'refunded') continue;
+    if (!saleByCustomer.has(sale.customerId)) {
+      saleByCustomer.set(sale.customerId, sale);
+    }
+  }
+  for (const customer of customers.value) {
+    const sale = saleByCustomer.get(customer.id);
+    if (sale?.plotId) {
+      items.push({
+        value: sale.plotId,
+        label: `${customer.name}（${customer.phone}）· ${sale.plotCode} · ${sale.status === 'signed' ? '已签约' : '已预订'}`,
+      });
+    } else {
+      items.push({
+        value: `customer:${customer.id}`,
+        label: `${customer.name}（${customer.phone}）· 暂无关联格位`,
+      });
+    }
+  }
+  return items;
+});
+
+function onSearchPick(value: string) {
+  if (value.startsWith('customer:')) {
+    message.info('该客户暂无关联格位，可在「销售管理」为其预订');
+    return;
+  }
+  const plot = parkPlots.value.find((p) => p.id === value);
+  if (!plot) return;
+  const target = sections.value.find((s) => s.id === plot.sectionId);
+  if (target && target.id !== selectedSection.value?.id) {
+    void selectSection(target);
+  }
+  flashCode.value = plot.code;
+  if (flashTimer) {
+    clearTimeout(flashTimer);
+  }
+  flashTimer = setTimeout(() => {
+    flashCode.value = '';
+  }, 3600);
+  void nextTick(() => {
+    openDetail(plot);
+  });
 }
 
 onMounted(() => {
@@ -413,14 +621,21 @@ watch(
       <!-- 园区总览横幅（大屏风） -->
       <NCard class="stats-banner" size="small">
         <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div class="stat-item">
+          <div class="stat-item stat-item--click" @click="statusFilter = ''">
             <div class="stat-num" style="color: #7aa7ff">
               {{ stats?.totalSlots ?? '-' }}
             </div>
             <div class="stat-label">规划格位</div>
           </div>
           <template v-for="block in statBlocks" :key="block.label">
-            <div v-if="block.label !== '规划格位'" class="stat-item">
+            <div
+              v-if="block.label !== '规划格位'"
+              class="stat-item stat-item--click"
+              :class="{
+                'stat-item--active': statusFilter === statKeyOf(block.label),
+              }"
+              @click="toggleStatFilter(block.label)"
+            >
               <div class="stat-num" :style="{ color: block.color }">
                 {{ block.value }}
               </div>
@@ -528,8 +743,20 @@ watch(
             </div>
           </template>
 
-          <!-- 图例（可点击筛选）+ 价格档位 + 价格开关 -->
+          <!-- 全局搜索 + 图例（可点击筛选）+ 价格档位 + 价格开关 -->
           <div class="mb-3 flex flex-wrap items-center gap-2">
+            <NSelect
+              :value="null"
+              clearable
+              filterable
+              :options="
+                searchPool.map((o) => ({ label: o.label, value: o.value }))
+              "
+              placeholder="搜索格位号 / 申请人 / 手机号"
+              size="small"
+              style="width: 220px"
+              @update:value="(v: null | string) => v && onSearchPick(v)"
+            />
             <div
               v-for="key in LEGEND_KEYS"
               :key="key"
@@ -600,11 +827,13 @@ watch(
                   v-for="plot in plots"
                   :key="plot.id"
                   :dimmed="isDimmedCoord(plot)"
+                  :flash="flashCode === plot.code"
                   :plot="plot"
                   :plot-type-name="plotTypeMap.get(plot.typeId) ?? '-'"
                   :position-style="coordPositionStyle(plot)"
                   :rotate="plot.rotation ?? 0"
                   :show-price="viewMode === 'icon' && showPriceEffective"
+                  :applicant="applicantMap.get(plot.id)"
                   :view-mode="viewMode"
                   @click="openDetail(plot)"
                 />
@@ -644,6 +873,7 @@ watch(
                       <PlotMarker
                         v-if="getPlot(rowIndex, colIndex)"
                         :dimmed="isDimmed(rowIndex, colIndex)"
+                        :flash="flashCode === getPlot(rowIndex, colIndex)?.code"
                         :plot="getPlot(rowIndex, colIndex) as CemeteryPlot"
                         :plot-type-name="
                           plotTypeMap.get(
@@ -651,6 +881,11 @@ watch(
                           ) ?? '-'
                         "
                         :show-price="viewMode === 'icon' && showPriceEffective"
+                        :applicant="
+                          applicantMap.get(
+                            getPlot(rowIndex, colIndex)?.id ?? '',
+                          )
+                        "
                         :view-mode="viewMode"
                         @click="
                           openDetail(
@@ -672,6 +907,11 @@ watch(
       </div>
     </div>
     <DetailDrawer />
+    <CreateSaleModal />
+    <SignSaleModal />
+    <PaySaleModal />
+    <BuryModal />
+    <RepairModal />
   </Page>
 </template>
 
@@ -692,6 +932,23 @@ watch(
   font-size: 11px;
   color: #8c8c8c;
   white-space: nowrap;
+}
+
+.stat-item--click {
+  padding: 2px 8px;
+  margin: -2px -8px;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background 0.15s ease;
+}
+
+.stat-item--click:hover {
+  background: rgb(0 0 0 / 4.5%);
+}
+
+.stat-item--active {
+  background: rgb(24 144 255 / 10%);
+  box-shadow: inset 0 0 0 1.5px rgb(24 144 255 / 45%);
 }
 
 .legend-pill {

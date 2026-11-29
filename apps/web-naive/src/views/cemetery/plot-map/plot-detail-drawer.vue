@@ -23,6 +23,17 @@ interface DrawerData {
   onSuccess?: () => Promise<void> | void;
   plot: CemeteryPlot;
   plotTypeName?: string;
+  /** 按状态直发的业务动作（由父级打开对应业务弹窗） */
+  actions?: DrawerActions;
+}
+
+interface DrawerActions {
+  onBury: (plot: CemeteryPlot) => void;
+  onCreateSale: (plot: CemeteryPlot) => void;
+  onPay: (sale: { id: string; orderNo: string; paidAmount: number }) => void;
+  onRelease: (plot: CemeteryPlot) => Promise<void> | void;
+  onRepair: (plot: CemeteryPlot) => void;
+  onSign: (sale: { id: string; orderNo: string; plotCode?: string }) => void;
 }
 
 const BUILD_LABELS: Record<string, string> = {
@@ -49,8 +60,10 @@ const PAY_METHOD: Record<string, string> = {
 const plot = ref<CemeteryPlot | null>(null);
 const plotTypeName = ref('');
 const archive = ref<null | PlotArchive>(null);
+const actionsRef = ref<DrawerActions | null>(null);
 const onSuccessRef = ref<(() => Promise<void> | void) | null>(null);
 const loading = ref(false);
+const releasing = ref(false);
 
 const [Drawer, drawerApi] = useVbenDrawer<DrawerData>({
   class: 'w-[520px]',
@@ -63,6 +76,7 @@ const [Drawer, drawerApi] = useVbenDrawer<DrawerData>({
     const data = drawerApi.getData();
     plot.value = data?.plot ?? null;
     plotTypeName.value = data?.plotTypeName ?? '';
+    actionsRef.value = data?.actions ?? null;
     onSuccessRef.value = data?.onSuccess ?? null;
     if (!plot.value) {
       return;
@@ -136,6 +150,66 @@ async function setBuildStatus(buildStatus: 'building' | 'built') {
   plot.value = updated;
   drawerApi.close();
   await onSuccessRef.value?.();
+}
+
+/** 打开对应业务弹窗（父级注入） */
+function closeAnd(fn: (plot: CemeteryPlot) => void) {
+  if (!plot.value) {
+    return;
+  }
+  fn(plot.value);
+  drawerApi.close();
+}
+
+function actCreateSale() {
+  closeAnd((p) => actionsRef.value?.onCreateSale(p));
+}
+
+function actBury() {
+  closeAnd((p) => actionsRef.value?.onBury(p));
+}
+
+function actRepair() {
+  closeAnd((p) => actionsRef.value?.onRepair(p));
+}
+
+function actSign() {
+  const s = sale.value;
+  if (!s) {
+    return;
+  }
+  actionsRef.value?.onSign({
+    id: s.id,
+    orderNo: s.orderNo,
+    plotCode: s.plotCode,
+  });
+  drawerApi.close();
+}
+
+function actPay() {
+  const s = sale.value;
+  if (!s) {
+    return;
+  }
+  actionsRef.value?.onPay({
+    id: s.id,
+    orderNo: s.orderNo,
+    paidAmount: s.paidAmount,
+  });
+  drawerApi.close();
+}
+
+async function actRelease() {
+  if (!plot.value) {
+    return;
+  }
+  releasing.value = true;
+  try {
+    await actionsRef.value?.onRelease(plot.value);
+    drawerApi.close();
+  } finally {
+    releasing.value = false;
+  }
 }
 </script>
 
@@ -276,7 +350,7 @@ async function setBuildStatus(buildStatus: 'building' | 'built') {
                 <span
                   v-if="paidSettled"
                   class="mini-chip"
-                  style=" color: #18a058;background: #18a05814"
+                  style="color: #18a058; background: #18a05814"
                 >
                   全款结清
                 </span>
@@ -387,24 +461,62 @@ async function setBuildStatus(buildStatus: 'building' | 'built') {
 
         <!-- 操作 -->
         <div class="ops">
-          <NButton
-            v-if="plot.buildStatus === 'unbuilt'"
-            size="small"
-            type="warning"
-            @click="setBuildStatus('building')"
-          >
-            开始施工（转为在建）
-          </NButton>
-          <NButton
-            v-if="plot.buildStatus === 'building'"
-            size="small"
-            type="primary"
-            @click="setBuildStatus('built')"
-          >
-            竣工验收（转为建成）
-          </NButton>
+          <template v-if="plot.buildStatus === 'unbuilt'">
+            <NButton
+              size="small"
+              type="warning"
+              @click="setBuildStatus('building')"
+            >
+              开始施工（转为在建）
+            </NButton>
+          </template>
+          <template v-else-if="plot.buildStatus === 'building'">
+            <NButton
+              size="small"
+              type="primary"
+              @click="setBuildStatus('built')"
+            >
+              竣工验收（转为建成）
+            </NButton>
+          </template>
+          <template v-else-if="plot.saleStatus === 'idle'">
+            <NButton size="small" type="primary" @click="actCreateSale">
+              登记预订（生成销售单）
+            </NButton>
+          </template>
+          <template v-else-if="plot.saleStatus === 'reserved' && sale">
+            <NButton size="small" type="primary" @click="actSign">
+              去签约
+            </NButton>
+            <NButton size="small" type="success" @click="actPay">
+              收款
+            </NButton>
+          </template>
+          <template v-else-if="plot.saleStatus === 'sold'">
+            <NButton v-if="sale" size="small" type="success" @click="actPay">
+              继续收款
+            </NButton>
+            <NButton size="small" type="primary" @click="actBury">
+              登记安葬
+            </NButton>
+          </template>
+          <template v-else-if="plot.saleStatus === 'occupied'">
+            <NButton size="small" type="warning" @click="actRepair">
+              报修 / 申请售后
+            </NButton>
+          </template>
+          <template v-else-if="plot.saleStatus === 'maintenance'">
+            <NButton
+              :loading="releasing"
+              size="small"
+              type="success"
+              @click="actRelease"
+            >
+              解除维护（回到可售）
+            </NButton>
+          </template>
           <span v-if="plot.buildStatus === 'built'" class="ops-hint">
-            销售 / 安葬 / 售后流转请前往对应业务模块办理
+            操作完成后档案自动更新
           </span>
         </div>
       </template>
