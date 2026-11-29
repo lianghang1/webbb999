@@ -559,6 +559,7 @@ const visibleTiles = computed(() => {
     dimmed: boolean;
     plot: CemeteryPlot;
     style: Record<string, string>;
+    unbuilt: boolean;
   }[] = [];
   for (const row of visibleRows.value) {
     for (const col of visibleCols.value) {
@@ -568,6 +569,7 @@ const visibleTiles = computed(() => {
         plot,
         color: cellColor(plot),
         dimmed: isDimmed(row, col),
+        unbuilt: cellKey(plot) === 'unbuilt',
         style: {
           position: 'absolute',
           left: `${GRID_PAD + RULER_W + (col - 1) * COL_W}px`,
@@ -984,8 +986,8 @@ const showPriceEffective = computed(
   () => showPrice.value && scale.value >= 0.7,
 );
 
-/** LOD：缩放低于阈值时瓷片退化为纯色块（无碑形 SVG、无组件实例），大墓区最小缩放仍流畅 */
-const COMPACT_SCALE = 0.75;
+/** LOD：缩放低于阈值时瓷片退化为状态色块（无碑形 SVG、无组件实例），大墓区最小缩放仍流畅 */
+const COMPACT_SCALE = 0.65;
 const compactMode = computed(() => scale.value < COMPACT_SCALE);
 
 /** 尺寸补偿层：transform 不影响布局，需要本层撑起滚动区 */
@@ -1786,7 +1788,7 @@ const sectionPathMap = computed(() => {
                   >
                     {{ col }}
                   </div>
-                  <!-- 可视瓷片（LOD：缩放低于阈值时退化为纯色块，整区可见也流畅） -->
+                  <!-- 可视瓷片（LOD：缩放低于阈值时退化为状态色块，整区可见也流畅） -->
                   <template v-if="compactMode">
                     <div
                       v-for="t in visibleTiles"
@@ -1796,13 +1798,14 @@ const sectionPathMap = computed(() => {
                         'plot-mini--dimmed': t.dimmed,
                         'plot-mini--flash': flashCode === t.plot.code,
                         'plot-mini--selected': selectedPlotId === t.plot.id,
+                        'plot-mini--unbuilt': t.unbuilt,
                       }"
                       :style="{
                         ...t.style,
                         background: t.color.bg,
                         borderColor: t.color.border,
                       }"
-                      :title="t.plot.code"
+                      :title="`${t.plot.code} · ${t.color.label}`"
                       @click="openDetail(t.plot)"
                       @mouseenter="showHover(t.plot, $event, t.dimmed)"
                       @mouseleave="scheduleHideHover"
@@ -2363,7 +2366,7 @@ const sectionPathMap = computed(() => {
   user-select: none;
 }
 
-/* ---- LOD 轻量瓷片（缩放低于阈值时的纯色块） ---- */
+/* ---- LOD 轻量瓷片（缩放低于阈值时的状态色块） ---- */
 .plot-mini {
   width: 64px;
   height: 58px;
@@ -2371,6 +2374,12 @@ const sectionPathMap = computed(() => {
   border: 1px solid rgb(0 0 0 / 8%);
   border-radius: 6px;
   transition: opacity 0.15s ease;
+}
+
+/* 未建格位：白底虚线框，避免与画布背景融为一体 */
+.plot-mini--unbuilt {
+  background: #fff !important;
+  border: 1.5px dashed #adb5bd !important;
 }
 
 .plot-mini--dimmed {
