@@ -13,21 +13,21 @@ export namespace ParkApi {
     status?: 0 | 1;
   }
 
-  export interface UpdateParams extends Partial<AddParams> {}
+  export type UpdateParams = Partial<AddParams>;
 }
 
 export async function getParkListApi() {
-  return requestClient.get<CemeteryPark[]>('/cemetery/parks/list');
+  return requestClient.get<CemeteryPark[]>('/mock/cemetery/parks/list');
 }
 
 export async function createParkApi(data: ParkApi.AddParams) {
-  return requestClient.post<CemeteryPark>('/cemetery/parks', data);
+  return requestClient.post<CemeteryPark>('/mock/cemetery/parks', data);
 }
 
 export async function updateParkApi(id: string, data: ParkApi.UpdateParams) {
-  return requestClient.put<CemeteryPark>(`/cemetery/parks/${id}`, data);
+  return requestClient.put<CemeteryPark>(`/mock/cemetery/parks/${id}`, data);
 }
 
 export async function deleteParkApi(id: string) {
-  return requestClient.delete(`/cemetery/parks/${id}`);
+  return requestClient.delete(`/mock/cemetery/parks/${id}`);
 }

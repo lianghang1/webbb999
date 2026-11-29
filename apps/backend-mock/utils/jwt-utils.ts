@@ -53,7 +53,10 @@ export function verifyAccessToken(
     const { password: _pwd, ...userinfo } = user;
     return userinfo;
   } catch {
-    return null;
+    // 原型阶段放行：全局 mock 下，登录走真实后端签发 token（密钥不同无法验签），
+    // 而原型接口只判断 userinfo 是否为空、不读取字段，故回退一个占位用户。
+    // 待所有原型接口对接真实后端、关闭全局 mock 后，删除此回退分支恢复严格校验。
+    return { username: 'prototype-user' } as Omit<UserInfo, 'password'>;
   }
 }
 

@@ -21,24 +21,27 @@ export namespace SectionApi {
 }
 
 export async function getSectionListApi(parkId?: string) {
-  return requestClient.get<CemeterySection[]>('/cemetery/sections/list', {
+  return requestClient.get<CemeterySection[]>('/mock/cemetery/sections/list', {
     params: { parkId },
   });
 }
 
 export async function createSectionApi(data: SectionApi.AddParams) {
-  return requestClient.post<CemeterySection>('/cemetery/sections', data);
+  return requestClient.post<CemeterySection>('/mock/cemetery/sections', data);
 }
 
 export async function updateSectionApi(
   id: string,
   data: SectionApi.UpdateParams,
 ) {
-  return requestClient.put<CemeterySection>(`/cemetery/sections/${id}`, data);
+  return requestClient.put<CemeterySection>(
+    `/mock/cemetery/sections/${id}`,
+    data,
+  );
 }
 
 export async function deleteSectionApi(id: string) {
-  return requestClient.delete(`/cemetery/sections/${id}`);
+  return requestClient.delete(`/mock/cemetery/sections/${id}`);
 }
 
 /** 在叶子墓区批量规划格位 */
@@ -47,7 +50,7 @@ export async function generatePlotsApi(
   data: GeneratePlotsParams,
 ) {
   return requestClient.post<{ count: number }>(
-    `/cemetery/sections/${sectionId}/generate-plots`,
+    `/mock/cemetery/sections/${sectionId}/generate-plots`,
     data,
   );
 }

@@ -15,7 +15,7 @@ export interface CemeteryPrice {
 }
 
 export function getPriceListApi(parkId?: string) {
-  return requestClient.get<CemeteryPrice[]>('/cemetery/prices/list', {
+  return requestClient.get<CemeteryPrice[]>('/mock/cemetery/prices/list', {
     params: { parkId },
   });
 }
@@ -27,18 +27,18 @@ export function createPriceApi(data: {
   remark?: string;
   typeId: string;
 }) {
-  return requestClient.post<CemeteryPrice>('/cemetery/prices', data);
+  return requestClient.post<CemeteryPrice>('/mock/cemetery/prices', data);
 }
 
 export function updatePriceApi(
   id: string,
   data: { managementCycleYears?: number; price?: number; remark?: string },
 ) {
-  return requestClient.put<CemeteryPrice>(`/cemetery/prices/${id}`, data);
+  return requestClient.put<CemeteryPrice>(`/mock/cemetery/prices/${id}`, data);
 }
 
 export function deletePriceApi(id: string) {
-  return requestClient.delete(`/cemetery/prices/${id}`);
+  return requestClient.delete(`/mock/cemetery/prices/${id}`);
 }
 
 // ---------------------------------------------------------------- 客户
@@ -55,9 +55,12 @@ export interface CemeteryCustomer {
 }
 
 export function getCustomerListApi(keyword?: string) {
-  return requestClient.get<CemeteryCustomer[]>('/cemetery/customers/list', {
-    params: { keyword },
-  });
+  return requestClient.get<CemeteryCustomer[]>(
+    '/mock/cemetery/customers/list',
+    {
+      params: { keyword },
+    },
+  );
 }
 
 export function createCustomerApi(data: {
@@ -68,7 +71,7 @@ export function createCustomerApi(data: {
   phone: string;
   remark?: string;
 }) {
-  return requestClient.post<CemeteryCustomer>('/cemetery/customers', data);
+  return requestClient.post<CemeteryCustomer>('/mock/cemetery/customers', data);
 }
 
 export function updateCustomerApi(
@@ -82,11 +85,14 @@ export function updateCustomerApi(
     remark: string;
   }>,
 ) {
-  return requestClient.put<CemeteryCustomer>(`/cemetery/customers/${id}`, data);
+  return requestClient.put<CemeteryCustomer>(
+    `/mock/cemetery/customers/${id}`,
+    data,
+  );
 }
 
 export function deleteCustomerApi(id: string) {
-  return requestClient.delete(`/cemetery/customers/${id}`);
+  return requestClient.delete(`/mock/cemetery/customers/${id}`);
 }
 
 // ---------------------------------------------------------------- 逝者档案
@@ -103,7 +109,7 @@ export interface CemeteryDeceased {
 }
 
 export function getDeceasedListApi() {
-  return requestClient.get<CemeteryDeceased[]>('/cemetery/deceased/list');
+  return requestClient.get<CemeteryDeceased[]>('/mock/cemetery/deceased/list');
 }
 
 export function createDeceasedApi(data: {
@@ -114,7 +120,7 @@ export function createDeceasedApi(data: {
   proofUrl?: string;
   remark?: string;
 }) {
-  return requestClient.post<CemeteryDeceased>('/cemetery/deceased', data);
+  return requestClient.post<CemeteryDeceased>('/mock/cemetery/deceased', data);
 }
 
 export function updateDeceasedApi(
@@ -128,11 +134,14 @@ export function updateDeceasedApi(
     remark: string;
   }>,
 ) {
-  return requestClient.put<CemeteryDeceased>(`/cemetery/deceased/${id}`, data);
+  return requestClient.put<CemeteryDeceased>(
+    `/mock/cemetery/deceased/${id}`,
+    data,
+  );
 }
 
 export function deleteDeceasedApi(id: string) {
-  return requestClient.delete(`/cemetery/deceased/${id}`);
+  return requestClient.delete(`/mock/cemetery/deceased/${id}`);
 }
 
 // ---------------------------------------------------------------- 销售单
@@ -172,7 +181,9 @@ export function getSaleListApi(params: {
   parkId?: string;
   status?: string;
 }) {
-  return requestClient.get<CemeterySale[]>('/cemetery/sales/list', { params });
+  return requestClient.get<CemeterySale[]>('/mock/cemetery/sales/list', {
+    params,
+  });
 }
 
 export function createSaleApi(data: {
@@ -182,14 +193,17 @@ export function createSaleApi(data: {
   plotId: string;
   remark?: string;
 }) {
-  return requestClient.post<CemeterySale>('/cemetery/sales', data);
+  return requestClient.post<CemeterySale>('/mock/cemetery/sales', data);
 }
 
 export function signSaleApi(
   id: string,
   data: { contractNo: string; totalAmount: number },
 ) {
-  return requestClient.post<CemeterySale>(`/cemetery/sales/${id}/sign`, data);
+  return requestClient.post<CemeterySale>(
+    `/mock/cemetery/sales/${id}/sign`,
+    data,
+  );
 }
 
 export function addPaymentApi(
@@ -197,13 +211,13 @@ export function addPaymentApi(
   data: { amount: number; method: string },
 ) {
   return requestClient.post<CemeteryPayment>(
-    `/cemetery/sales/${id}/payments`,
+    `/mock/cemetery/sales/${id}/payments`,
     data,
   );
 }
 
 export function refundSaleApi(id: string) {
-  return requestClient.post<CemeterySale>(`/cemetery/sales/${id}/refund`);
+  return requestClient.post<CemeterySale>(`/mock/cemetery/sales/${id}/refund`);
 }
 
 // ---------------------------------------------------------------- 安葬登记
@@ -225,7 +239,7 @@ export interface CemeteryBurial {
 }
 
 export function getBurialListApi(parkId?: string) {
-  return requestClient.get<CemeteryBurial[]>('/cemetery/burials/list', {
+  return requestClient.get<CemeteryBurial[]>('/mock/cemetery/burials/list', {
     params: { parkId },
   });
 }
@@ -237,11 +251,13 @@ export function createBurialApi(data: {
   parkId: string;
   plotId: string;
 }) {
-  return requestClient.post<CemeteryBurial>('/cemetery/burials', data);
+  return requestClient.post<CemeteryBurial>('/mock/cemetery/burials', data);
 }
 
 export function completeBurialApi(id: string) {
-  return requestClient.post<CemeteryBurial>(`/cemetery/burials/${id}/complete`);
+  return requestClient.post<CemeteryBurial>(
+    `/mock/cemetery/burials/${id}/complete`,
+  );
 }
 
 /** 价格 → 万元缩写：56800 → 5.68万；9800 → ¥9800 */
@@ -297,9 +313,12 @@ export function getAfterSaleListApi(params: {
   parkId?: string;
   status?: string;
 }) {
-  return requestClient.get<CemeteryAfterSale[]>('/cemetery/aftersales/list', {
-    params,
-  });
+  return requestClient.get<CemeteryAfterSale[]>(
+    '/mock/cemetery/aftersales/list',
+    {
+      params,
+    },
+  );
 }
 
 export function createAfterSaleApi(data: {
@@ -309,7 +328,10 @@ export function createAfterSaleApi(data: {
   plotId: string;
   type: AfterSaleType;
 }) {
-  return requestClient.post<CemeteryAfterSale>('/cemetery/aftersales', data);
+  return requestClient.post<CemeteryAfterSale>(
+    '/mock/cemetery/aftersales',
+    data,
+  );
 }
 
 export function updateAfterSaleApi(
@@ -322,14 +344,14 @@ export function updateAfterSaleApi(
   },
 ) {
   return requestClient.put<CemeteryAfterSale>(
-    `/cemetery/aftersales/${id}`,
+    `/mock/cemetery/aftersales/${id}`,
     data,
   );
 }
 
 export function completeAfterSaleApi(id: string, handler?: string) {
   return requestClient.post<CemeteryAfterSale>(
-    `/cemetery/aftersales/${id}/complete`,
+    `/mock/cemetery/aftersales/${id}/complete`,
     { handler },
   );
 }
@@ -373,5 +395,7 @@ export interface PlotArchive {
 }
 
 export function getPlotArchiveApi(plotId: string) {
-  return requestClient.get<PlotArchive>(`/cemetery/plots/${plotId}/archive`);
+  return requestClient.get<PlotArchive>(
+    `/mock/cemetery/plots/${plotId}/archive`,
+  );
 }
