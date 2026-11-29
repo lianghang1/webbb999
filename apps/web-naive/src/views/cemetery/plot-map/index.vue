@@ -73,10 +73,6 @@ function goParkView() {
   void router.push('/cemetery/park-view');
 }
 
-function goSandbox() {
-  void router.push('/cemetery/sandbox');
-}
-
 const loading = ref(false);
 const sections = ref<CemeterySection[]>([]);
 /** 整园格位缓存（树统计 / 墓区切换免请求） */
@@ -1243,7 +1239,7 @@ const sectionPathMap = computed(() => {
 </script>
 
 <template>
-  <Page auto-content-height title="格位总览">
+  <Page auto-content-height>
     <div class="pm-root">
       <!-- 墓区树面板 -->
       <aside class="pm-tree" :class="{ 'pm-tree--collapsed': panelCollapsed }">
@@ -1339,7 +1335,6 @@ const sectionPathMap = computed(() => {
               筛选<template v-if="advCount > 0">({{ advCount }})</template>
             </NButton>
             <NButton quaternary size="small" @click="doPrint">打印</NButton>
-            <NButton quaternary size="small" @click="goSandbox"> 沙盘 </NButton>
             <NButton quaternary size="small" @click="goParkView"> 3D </NButton>
           </div>
         </div>

@@ -199,10 +199,6 @@ function goPlotMap(section: CemeterySection) {
   router.push({ path: '/cemetery/plot-map', query: { section: section.code } });
 }
 
-function goSandbox() {
-  router.push('/cemetery/sandbox');
-}
-
 const [SectionModal, sectionModalApi] = useVbenModal({
   connectedComponent: SectionFormModal,
 });
@@ -270,7 +266,6 @@ watch(
       <NButton size="small" type="primary" @click="openCreateRoot">
         新增一级墓区
       </NButton>
-      <NButton size="small" secondary @click="goSandbox"> 数字沙盘 </NButton>
       <span class="sec-dim">点击卡片直达该墓区工作平面图</span>
     </div>
 
@@ -362,9 +357,7 @@ watch(
               <div class="card-title">
                 <div class="card-name">{{ child.section.name }}</div>
                 <div class="card-code">
-                  {{ child.section.code }} · {{ child.built }}/{{
-                    child.total
-                  }}
+                  {{ child.section.code }} · {{ child.built }}/{{ child.total }}
                   位
                 </div>
                 <div v-if="child.section.remark" class="card-remark">
