@@ -473,6 +473,7 @@ const TILE_H = 58;
 const COL_W = 68; // 64 + gap 4
 const ROW_H = 62; // 58 + gap 4
 const RULER_W = 40;
+const TOP_RULER_H = 20; // 顶部列标尺独立高度带，避免与第一排瓷片重叠
 const GRID_PAD = 16;
 const BAND_EXTRA = 25.5; // 组间通道（12 padding + 12 margin + 1.5 border）
 
@@ -504,7 +505,7 @@ const gridSize = computed(() => {
   const rowsHeight = (rowTops.value[maxRow.value] ?? 0) + TILE_H;
   return {
     w: GRID_PAD * 2 + RULER_W + maxCol.value * COL_W,
-    h: GRID_PAD * 2 + rowsHeight,
+    h: GRID_PAD * 2 + TOP_RULER_H + rowsHeight,
   };
 });
 
@@ -524,7 +525,7 @@ const visibleRows = computed<number[]>(() => {
   const bottom = top + viewportSize.value.h / scale.value;
   const out: number[] = [];
   for (let row = 1; row <= maxRow.value; row++) {
-    const tileTop = GRID_PAD + (rowTops.value[row] ?? 0);
+    const tileTop = GRID_PAD + TOP_RULER_H + (rowTops.value[row] ?? 0);
     const tileBottom = tileTop + TILE_H;
     if (tileBottom >= top - ROW_H * 2 && tileTop <= bottom + ROW_H * 2) {
       out.push(row);
@@ -551,9 +552,10 @@ const visibleCols = computed<number[]>(() => {
   return out;
 });
 
-/** 可视瓷片（绝对定位样式，含 hover/筛选 dim 判定） */
+/** 可视瓷片（绝对定位样式，含 hover/筛选 dim 判定与状态色） */
 const visibleTiles = computed(() => {
   const out: {
+    color: ReturnType<typeof cellColor>;
     dimmed: boolean;
     plot: CemeteryPlot;
     style: Record<string, string>;
@@ -564,11 +566,12 @@ const visibleTiles = computed(() => {
       if (!plot) continue;
       out.push({
         plot,
+        color: cellColor(plot),
         dimmed: isDimmed(row, col),
         style: {
           position: 'absolute',
           left: `${GRID_PAD + RULER_W + (col - 1) * COL_W}px`,
-          top: `${GRID_PAD + (rowTops.value[row] ?? 0)}px`,
+          top: `${GRID_PAD + TOP_RULER_H + (rowTops.value[row] ?? 0)}px`,
         },
       });
     }
@@ -580,13 +583,14 @@ function rowRulerStyle(row: number): Record<string, string> {
   return {
     left: '4px',
     position: 'absolute',
-    top: `${GRID_PAD + (rowTops.value[row] ?? 0)}px`,
+    top: `${GRID_PAD + TOP_RULER_H + (rowTops.value[row] ?? 0)}px`,
     width: `${RULER_W - 8}px`,
   };
 }
 
 function colRulerStyle(col: number): Record<string, string> {
   return {
+    height: `${TOP_RULER_H}px`,
     left: `${GRID_PAD + RULER_W + (col - 1) * COL_W}px`,
     position: 'absolute',
     top: `${GRID_PAD}px`,
@@ -600,7 +604,7 @@ function scrollToGrid(row: number, col = 0): boolean {
   const vp = viewportEl.value;
   if (!vp) return false;
   const tileX = GRID_PAD + RULER_W + (col > 0 ? (col - 1) * COL_W : 0);
-  const tileY = GRID_PAD + (rowTops.value[row] ?? 0);
+  const tileY = GRID_PAD + TOP_RULER_H + (rowTops.value[row] ?? 0);
   vp.scrollTo({
     left: Math.max(0, tileX - vp.clientWidth / 2 + (col > 0 ? TILE_W / 2 : 0)),
     top: Math.max(0, tileY - vp.clientHeight / 2 + TILE_H / 2),
@@ -979,6 +983,10 @@ const showPrice = ref(false);
 const showPriceEffective = computed(
   () => showPrice.value && scale.value >= 0.7,
 );
+
+/** LOD：缩放低于阈值时瓷片退化为纯色块（无碑形 SVG、无组件实例），大墓区最小缩放仍流畅 */
+const COMPACT_SCALE = 0.75;
+const compactMode = computed(() => scale.value < COMPACT_SCALE);
 
 /** 尺寸补偿层：transform 不影响布局，需要本层撑起滚动区 */
 const canvasEl = ref<HTMLElement | null>(null);
@@ -1752,7 +1760,7 @@ const sectionPathMap = computed(() => {
                     v-for="(ly, i) in bandLines"
                     :key="`bl-${i}`"
                     class="map-band-line"
-                    :style="{ top: `${GRID_PAD + ly}px` }"
+                    :style="{ top: `${GRID_PAD + TOP_RULER_H + ly}px` }"
                   ></div>
                   <!-- 行标尺（点击只看该排） -->
                   <div
@@ -1778,22 +1786,45 @@ const sectionPathMap = computed(() => {
                   >
                     {{ col }}
                   </div>
-                  <!-- 可视瓷片 -->
-                  <PlotMarker
-                    v-for="t in visibleTiles"
-                    :key="t.plot.id"
-                    :dimmed="t.dimmed"
-                    :flash="flashCode === t.plot.code"
-                    :plot="t.plot"
-                    :position-style="t.style"
-                    :selected="selectedPlotId === t.plot.id"
-                    :show-price="viewMode === 'icon' && showPriceEffective"
-                    :view-mode="viewMode"
-                    @action="runPlotAction(t.plot)"
-                    @click="openDetail(t.plot)"
-                    @mouseenter="showHover(t.plot, $event, t.dimmed)"
-                    @mouseleave="scheduleHideHover"
-                  />
+                  <!-- 可视瓷片（LOD：缩放低于阈值时退化为纯色块，整区可见也流畅） -->
+                  <template v-if="compactMode">
+                    <div
+                      v-for="t in visibleTiles"
+                      :key="t.plot.id"
+                      class="plot-mini"
+                      :class="{
+                        'plot-mini--dimmed': t.dimmed,
+                        'plot-mini--flash': flashCode === t.plot.code,
+                        'plot-mini--selected': selectedPlotId === t.plot.id,
+                      }"
+                      :style="{
+                        ...t.style,
+                        background: t.color.bg,
+                        borderColor: t.color.border,
+                      }"
+                      :title="t.plot.code"
+                      @click="openDetail(t.plot)"
+                      @mouseenter="showHover(t.plot, $event, t.dimmed)"
+                      @mouseleave="scheduleHideHover"
+                    ></div>
+                  </template>
+                  <template v-else>
+                    <PlotMarker
+                      v-for="t in visibleTiles"
+                      :key="t.plot.id"
+                      :dimmed="t.dimmed"
+                      :flash="flashCode === t.plot.code"
+                      :plot="t.plot"
+                      :position-style="t.style"
+                      :selected="selectedPlotId === t.plot.id"
+                      :show-price="viewMode === 'icon' && showPriceEffective"
+                      :view-mode="viewMode"
+                      @action="runPlotAction(t.plot)"
+                      @click="openDetail(t.plot)"
+                      @mouseenter="showHover(t.plot, $event, t.dimmed)"
+                      @mouseleave="scheduleHideHover"
+                    />
+                  </template>
                 </div>
                 <div v-else class="pm-placeholder">
                   该墓区暂无格位与下级内容
@@ -2210,10 +2241,10 @@ const sectionPathMap = computed(() => {
   min-width: 100%;
   padding: 16px;
 
-  /* 空位不渲染 DOM 后由背景承担格纹：起点对齐首格左上（PAD+RULER_W=56 / PAD=16），节奏 68×62。
+  /* 空位不渲染 DOM 后由背景承担格纹：起点对齐首格左上（PAD+RULER_W=56 / PAD+TOP_RULER_H=36），节奏 68×62。
      组间通道（BAND_EXTRA）会让后续行的背景线与瓷片错开，通道自身有 .map-band-line 标示。 */
   background:
-    linear-gradient(rgb(0 0 0 / 1.4%) 1px, transparent 1px) 0 16px / 100% 62px,
+    linear-gradient(rgb(0 0 0 / 1.4%) 1px, transparent 1px) 0 36px / 100% 62px,
     linear-gradient(90deg, rgb(0 0 0 / 1.4%) 1px, transparent 1px) 56px 0 / 68px
       100%,
     #fbfcfa;
@@ -2325,12 +2356,47 @@ const sectionPathMap = computed(() => {
 
 .col-ruler {
   width: 64px;
-  font-size: 10px;
-  line-height: 16px;
-  color: #8c8c8c;
+  font-size: 11px;
+  line-height: 20px;
+  color: #595959;
   text-align: center;
   user-select: none;
-  opacity: 0.55;
+}
+
+/* ---- LOD 轻量瓷片（缩放低于阈值时的纯色块） ---- */
+.plot-mini {
+  width: 64px;
+  height: 58px;
+  cursor: pointer;
+  border: 1px solid rgb(0 0 0 / 8%);
+  border-radius: 6px;
+  transition: opacity 0.15s ease;
+}
+
+.plot-mini--dimmed {
+  opacity: 0.18;
+}
+
+.plot-mini--selected {
+  border: 2px solid #1971c2;
+  box-shadow: 0 0 0 2px rgb(25 113 194 / 25%);
+}
+
+.plot-mini--flash {
+  border: 2px solid #18a058;
+  animation: mini-flash 1.1s ease-out 3;
+}
+
+@keyframes mini-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgb(24 160 88 / 55%);
+    opacity: 1;
+  }
+
+  100% {
+    box-shadow: 0 0 0 10px rgb(24 160 88 / 0%);
+    opacity: 0.75;
+  }
 }
 
 .plot-slot {
