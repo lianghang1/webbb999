@@ -551,14 +551,12 @@ const visibleCols = computed<number[]>(() => {
   return out;
 });
 
-/** 可视瓷片（绝对定位样式，含 hover/筛选 dim 判定与状态色） */
+/** 可视瓷片（绝对定位样式，含 hover/筛选 dim 判定） */
 const visibleTiles = computed(() => {
   const out: {
-    color: ReturnType<typeof cellColor>;
     dimmed: boolean;
     plot: CemeteryPlot;
     style: Record<string, string>;
-    unbuilt: boolean;
   }[] = [];
   for (const row of visibleRows.value) {
     for (const col of visibleCols.value) {
@@ -566,9 +564,7 @@ const visibleTiles = computed(() => {
       if (!plot) continue;
       out.push({
         plot,
-        color: cellColor(plot),
         dimmed: isDimmed(row, col),
-        unbuilt: cellKey(plot) === 'unbuilt',
         style: {
           position: 'absolute',
           left: `${GRID_PAD + RULER_W + (col - 1) * COL_W}px`,
@@ -942,7 +938,10 @@ function zoomIn() {
 }
 
 function zoomOut() {
-  scale.value = Math.max(0.4, Math.round((scale.value - 0.15) * 100) / 100);
+  scale.value = Math.max(
+    minScale.value,
+    Math.round((scale.value - 0.15) * 100) / 100,
+  );
 }
 
 /** 适配：按画布宽度自动缩放到铺满视口 */
@@ -953,7 +952,10 @@ function fitZoom() {
   const rect = canvas.getBoundingClientRect();
   const layoutW = rect.width / scale.value;
   const target = (vp.clientWidth - 28) / layoutW;
-  scale.value = Math.min(2.5, Math.max(0.4, Math.round(target * 100) / 100));
+  scale.value = Math.min(
+    2.5,
+    Math.max(minScale.value, Math.round(target * 100) / 100),
+  );
 }
 
 interface PanState {
@@ -1017,9 +1019,40 @@ function onViewportMouseDown(e: MouseEvent) {
 
 // ---------------------------------------------------------------- 缩放与 LOD
 
-/** LOD：缩放低于阈值时瓷片退化为状态色块（无碑形 SVG、无组件实例），大墓区最小缩放仍流畅 */
-const COMPACT_SCALE = 0.65;
-const compactMode = computed(() => scale.value < COMPACT_SCALE);
+/**
+ * 单屏完整瓷片的流畅上限（实测 ~760 格开始掉帧，取保守值）。
+ * 超过该规模的墓区，缩放下限会动态抬高，保证任何缩放档位下完整瓷片都不卡顿。
+ */
+const MAX_VISIBLE_TILES = 650;
+const SCALE_FLOOR = 0.4;
+
+/** 动态缩放下限：精确解 (cols/s+2)(rows/s+2) ≤ 上限（令 u=1/s 解一元二次） */
+const minScale = computed(() => {
+  if (plots.value.length <= MAX_VISIBLE_TILES) {
+    return SCALE_FLOOR;
+  }
+  const cols = viewportSize.value.w / COL_W;
+  const rows = viewportSize.value.h / ROW_H;
+  const a = cols * rows;
+  const b = 2 * (cols + rows);
+  const c = 4 - MAX_VISIBLE_TILES;
+  const disc = b * b - 4 * a * c;
+  if (disc <= 0) {
+    return 1;
+  }
+  const u = (-b + Math.sqrt(disc)) / (2 * a);
+  if (u <= 0) {
+    return 1;
+  }
+  return Math.min(1, Math.max(SCALE_FLOOR, Math.round((1 / u) * 100) / 100));
+});
+
+// 视口变化导致下限抬高时，同步收回过小的缩放值
+watch(minScale, (m) => {
+  if (scale.value < m) {
+    scale.value = m;
+  }
+});
 
 /** 尺寸补偿层：transform 不影响布局，需要本层撑起滚动区 */
 const canvasEl = ref<HTMLElement | null>(null);
@@ -1281,7 +1314,7 @@ function onWheel(e: WheelEvent) {
   const factor = e.deltaY < 0 ? 1.1 : 0.9;
   const next = Math.min(
     2.5,
-    Math.max(0.4, Math.round(old * factor * 100) / 100),
+    Math.max(minScale.value, Math.round(old * factor * 100) / 100),
   );
   if (next === old) return;
   // 缩放会整体位移内容：取消悬停意图并收起浮卡
@@ -1818,45 +1851,21 @@ const sectionPathMap = computed(() => {
                   >
                     {{ col }}
                   </div>
-                  <!-- 可视瓷片（LOD：缩放低于阈值时退化为状态色块，整区可见也流畅） -->
-                  <template v-if="compactMode">
-                    <div
-                      v-for="t in visibleTiles"
-                      :key="t.plot.id"
-                      class="plot-mini"
-                      :class="{
-                        'plot-mini--dimmed': t.dimmed,
-                        'plot-mini--flash': flashCode === t.plot.code,
-                        'plot-mini--selected': selectedPlotId === t.plot.id,
-                        'plot-mini--unbuilt': t.unbuilt,
-                      }"
-                      :style="{
-                        ...t.style,
-                        background: t.color.bg,
-                        borderColor: t.color.border,
-                      }"
-                      :title="`${t.plot.code} · ${t.color.label}`"
-                      @click="openDetail(t.plot)"
-                      @mouseenter="showHover(t.plot, $event, t.dimmed)"
-                      @mouseleave="scheduleHideHover"
-                    ></div>
-                  </template>
-                  <template v-else>
-                    <PlotMarker
-                      v-for="t in visibleTiles"
-                      :key="t.plot.id"
-                      :dimmed="t.dimmed"
-                      :flash="flashCode === t.plot.code"
-                      :plot="t.plot"
-                      :position-style="t.style"
-                      :selected="selectedPlotId === t.plot.id"
-                      :view-mode="viewMode"
-                      @action="runPlotAction(t.plot)"
-                      @click="openDetail(t.plot)"
-                      @mouseenter="showHover(t.plot, $event, t.dimmed)"
-                      @mouseleave="scheduleHideHover"
-                    />
-                  </template>
+                  <!-- 可视瓷片（虚拟化：只渲染可视窗口 ± 缓冲；缩放下限保证不超流畅上限） -->
+                  <PlotMarker
+                    v-for="t in visibleTiles"
+                    :key="t.plot.id"
+                    :dimmed="t.dimmed"
+                    :flash="flashCode === t.plot.code"
+                    :plot="t.plot"
+                    :position-style="t.style"
+                    :selected="selectedPlotId === t.plot.id"
+                    :view-mode="viewMode"
+                    @action="runPlotAction(t.plot)"
+                    @click="openDetail(t.plot)"
+                    @mouseenter="showHover(t.plot, $event, t.dimmed)"
+                    @mouseleave="scheduleHideHover"
+                  />
                 </div>
                 <div v-else class="pm-placeholder">
                   该墓区暂无格位与下级内容
@@ -2389,48 +2398,6 @@ const sectionPathMap = computed(() => {
   color: #595959;
   text-align: center;
   user-select: none;
-}
-
-/* ---- LOD 轻量瓷片（缩放低于阈值时的状态色块） ---- */
-.plot-mini {
-  width: 64px;
-  height: 58px;
-  cursor: pointer;
-  border: 1px solid rgb(0 0 0 / 8%);
-  border-radius: 6px;
-  transition: opacity 0.15s ease;
-}
-
-/* 未建格位：白底虚线框，避免与画布背景融为一体 */
-.plot-mini--unbuilt {
-  background: #fff !important;
-  border: 1.5px dashed #adb5bd !important;
-}
-
-.plot-mini--dimmed {
-  opacity: 0.18;
-}
-
-.plot-mini--selected {
-  border: 2px solid #1971c2;
-  box-shadow: 0 0 0 2px rgb(25 113 194 / 25%);
-}
-
-.plot-mini--flash {
-  border: 2px solid #18a058;
-  animation: mini-flash 1.1s ease-out 3;
-}
-
-@keyframes mini-flash {
-  0% {
-    box-shadow: 0 0 0 0 rgb(24 160 88 / 55%);
-    opacity: 1;
-  }
-
-  100% {
-    box-shadow: 0 0 0 10px rgb(24 160 88 / 0%);
-    opacity: 0.75;
-  }
 }
 
 .plot-slot {
