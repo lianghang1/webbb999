@@ -291,16 +291,23 @@ function renderTreeSuffix({ option }: { option: TreeOption }) {
     background: bg,
     borderRadius: '999px',
     color,
+    flexShrink: '0' as const,
     fontSize: '10px',
     lineHeight: '16px',
     marginLeft: '4px',
-    minWidth: '24px',
-    padding: '0 6px',
+    padding: '0 5px',
     textAlign: 'center' as const,
+    whiteSpace: 'nowrap' as const,
   });
   return h(
     'span',
-    { style: { alignItems: 'center', display: 'inline-flex' } },
+    {
+      style: {
+        alignItems: 'center',
+        display: 'inline-flex',
+        flexShrink: '0',
+      },
+    },
     [
       h('span', { style: badgeStyle('#d0ebff', '#1971c2') }, `售 ${stat.idle}`),
       h(
@@ -1087,6 +1094,11 @@ function onViewportMouseDown(e: MouseEvent) {
   }
   const vp = viewportEl.value;
   if (!vp) return;
+  // 上一次拖拽若因原生拖拽吞掉 mouseup 而残留，先清理
+  if (panState) {
+    vp.classList.remove('panning');
+    panState = null;
+  }
   panState = {
     x: e.clientX,
     y: e.clientY,
@@ -1094,8 +1106,26 @@ function onViewportMouseDown(e: MouseEvent) {
     st: vp.scrollTop,
     active: false,
   };
+  const finish = () => {
+    window.removeEventListener('mousemove', move);
+    window.removeEventListener('mouseup', finish);
+    window.removeEventListener('blur', finish);
+    if (panState?.active) {
+      suppressClick = true;
+      setTimeout(() => {
+        suppressClick = false;
+      }, 0);
+      vp.classList.remove('panning');
+    }
+    panState = null;
+  };
   const move = (ev: MouseEvent) => {
     if (!panState || !vp) return;
+    // 左键已在外部释放（buttons=0，mouseup 可能被原生拖拽/离开窗口吞掉）：视为结束
+    if (!(ev.buttons & 1)) {
+      finish();
+      return;
+    }
     const dx = ev.clientX - panState.x;
     const dy = ev.clientY - panState.y;
     if (!panState.active && Math.hypot(dx, dy) > 5) {
@@ -1110,20 +1140,10 @@ function onViewportMouseDown(e: MouseEvent) {
       vp.scrollTop = panState.st - dy;
     }
   };
-  const up = () => {
-    window.removeEventListener('mousemove', move);
-    window.removeEventListener('mouseup', up);
-    if (panState?.active) {
-      suppressClick = true;
-      setTimeout(() => {
-        suppressClick = false;
-      }, 0);
-      vp.classList.remove('panning');
-    }
-    panState = null;
-  };
   window.addEventListener('mousemove', move);
-  window.addEventListener('mouseup', up);
+  window.addEventListener('mouseup', finish);
+  // 切窗/失焦时兜底清理，防止抓取状态卡死
+  window.addEventListener('blur', finish);
 }
 
 // ---------------------------------------------------------------- 缩放与 LOD
@@ -1438,9 +1458,15 @@ const [RepairModal, repairModalApi] = useVbenModal({
   connectedComponent: AfterSaleFormModal,
 });
 
+/** 概览瓦片模式（当前选中节点还有下级墓区） */
+const isOverview = computed(() => childTiles.value.length > 0);
+
 function onWheel(e: WheelEvent) {
   const vp = viewportEl.value;
   if (!vp) return;
+  // 概览瓦片模式无缩放语义：交给浏览器自然滚动
+  if (isOverview.value) return;
+  e.preventDefault();
   const old = scale.value;
   const factor = e.deltaY < 0 ? 1.1 : 0.9;
   const next = Math.min(
@@ -1905,8 +1931,9 @@ const sectionPathMap = computed(() => {
             ref="viewportEl"
             class="pm-viewport"
             @scroll.passive="onViewportScroll"
-            @wheel.prevent="onWheel"
+            @wheel="onWheel"
             @mousedown="onViewportMouseDown"
+            @dragstart.prevent
             @touchstart.prevent="onTouchStart"
             @touchmove.prevent="onTouchMove"
             @touchend="onTouchEnd"
@@ -2061,47 +2088,51 @@ const sectionPathMap = computed(() => {
             </NSpin>
           </div>
 
-          <!-- 图例（收起胶囊 / 展开浮卡） -->
-          <button
-            v-if="!legendOpen"
-            class="pm-legend-pill"
-            @click="legendOpen = true"
-          >
-            图例 <b>{{ legendSummary }}</b>
-          </button>
-          <div v-else class="pm-legend-card">
-            <div class="pm-legend-head">
-              <span>图例 · 当前墓区</span>
-              <button @click="legendOpen = false">收起</button>
-            </div>
-            <div
-              v-for="key in LEGEND_KEYS"
-              :key="key"
-              class="pm-legend-row"
-              :class="{ active: statusFilterSet.has(key) }"
-              @click="
-                statusFilterSet.has(key)
-                  ? statusFilterSet.delete(key)
-                  : statusFilterSet.add(key);
-                rowFocus = null;
-              "
+          <!-- 图例（收起胶囊 / 展开浮卡；概览瓦片模式无瓷片状态，隐藏） -->
+          <template v-if="!isOverview">
+            <button
+              v-if="!legendOpen"
+              class="pm-legend-pill"
+              @click="legendOpen = true"
             >
-              <span
-                class="pm-legend-dot"
-                :style="{
-                  background: BUILD_CELL[key]?.bg ?? SALE_CELL[key]?.bg,
-                }"
-              ></span>
-              <span class="pm-legend-label">
-                {{ BUILD_CELL[key]?.label ?? SALE_CELL[key]?.label }}
-              </span>
-              <span class="pm-legend-count">{{ legendCounts[key] ?? 0 }}</span>
+              图例 <b>{{ legendSummary }}</b>
+            </button>
+            <div v-else class="pm-legend-card">
+              <div class="pm-legend-head">
+                <span>图例 · 当前墓区</span>
+                <button @click="legendOpen = false">收起</button>
+              </div>
+              <div
+                v-for="key in LEGEND_KEYS"
+                :key="key"
+                class="pm-legend-row"
+                :class="{ active: statusFilterSet.has(key) }"
+                @click="
+                  statusFilterSet.has(key)
+                    ? statusFilterSet.delete(key)
+                    : statusFilterSet.add(key);
+                  rowFocus = null;
+                "
+              >
+                <span
+                  class="pm-legend-dot"
+                  :style="{
+                    background: BUILD_CELL[key]?.bg ?? SALE_CELL[key]?.bg,
+                  }"
+                ></span>
+                <span class="pm-legend-label">
+                  {{ BUILD_CELL[key]?.label ?? SALE_CELL[key]?.label }}
+                </span>
+                <span class="pm-legend-count">{{
+                  legendCounts[key] ?? 0
+                }}</span>
+              </div>
+              <div class="pm-legend-extra">
+                <span>隐藏未建</span>
+                <NSwitch v-model:value="hideUnbuilt" size="small" />
+              </div>
             </div>
-            <div class="pm-legend-extra">
-              <span>隐藏未建</span>
-              <NSwitch v-model:value="hideUnbuilt" size="small" />
-            </div>
-          </div>
+          </template>
 
           <!-- 多维筛选浮卡（带客选墓） -->
           <div v-if="advFilterOpen" class="pm-adv-card">
@@ -2256,8 +2287,8 @@ const sectionPathMap = computed(() => {
             本墓区为规划区 · 规划 {{ plots.length }} 位 · 建设启动后此处展示实位
           </div>
 
-          <!-- 筛选激活胶囊（状态多选时提供循环定位） -->
-          <div v-if="filterActive" class="pm-filter-banner">
+          <!-- 筛选激活胶囊（状态多选时提供循环定位；概览模式无瓷片可筛） -->
+          <div v-if="filterActive && !isOverview" class="pm-filter-banner">
             已筛选：{{ filterLabel }} · {{ filteredKeys?.size ?? 0 }} 位
             <button
               v-if="statusFilterSet.size > 0"
@@ -2313,8 +2344,8 @@ const sectionPathMap = computed(() => {
             </div>
           </div>
 
-          <!-- 缩放浮控件 -->
-          <div class="pm-zoom">
+          <!-- 缩放浮控件（概览瓦片模式无缩放语义，隐藏） -->
+          <div v-if="!isOverview" class="pm-zoom">
             <div class="pm-zoom-val">{{ Math.round(scale * 100) }}%</div>
             <button title="放大" @click="zoomIn">＋</button>
             <button title="缩小" @click="zoomOut">－</button>
@@ -2386,7 +2417,7 @@ const sectionPathMap = computed(() => {
   flex-shrink: 0;
   flex-direction: column;
   gap: 8px;
-  width: 220px;
+  width: 268px;
   padding: 10px;
   overflow: hidden;
   background: #fff;
@@ -2404,6 +2435,25 @@ const sectionPathMap = computed(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+/* 节点标题与徽章不折行：宽度不足时横向滚动而不是竖向断行变形 */
+.pm-tree-body :deep(.n-tree-node-content) {
+  flex-wrap: nowrap;
+}
+
+.pm-tree-body :deep(.n-tree-node-content__text) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.pm-tree-body :deep(.n-tree-node-content__suffix) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.pm-tree-body :deep(.n-tree-node-wrapper) {
+  overflow: visible;
 }
 
 .pm-collapse-btn {
@@ -2505,6 +2555,7 @@ const sectionPathMap = computed(() => {
   inset: 0;
   overflow: auto;
   cursor: grab;
+  user-select: none;
   scrollbar-width: none;
 }
 
@@ -2537,7 +2588,7 @@ const sectionPathMap = computed(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, 250px);
   gap: 16px;
-  justify-content: center;
+  place-content: start start;
   padding: 10px;
 }
 
