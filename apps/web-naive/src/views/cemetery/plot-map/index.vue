@@ -860,6 +860,9 @@ const childTiles = computed<SectionTile[]>(() => {
   });
 });
 
+/** 概览瓦片模式（当前选中节点还有下级墓区） */
+const isOverview = computed(() => childTiles.value.length > 0);
+
 /** 当前选中范围（叶子=本区 / 组=子树）的格位集合 */
 const currentScopePlots = computed<CemeteryPlot[]>(() => {
   const section = selectedSection.value;
@@ -1196,28 +1199,48 @@ function noticeFloor(hit: boolean) {
   }
 }
 
-/** 尺寸补偿层：transform 不影响布局，需要本层撑起滚动区 */
-const canvasEl = ref<HTMLElement | null>(null);
-const scalerStyle = computed(() => {
-  const el = canvasEl.value;
-  const w = el ? Math.ceil(el.offsetWidth) : 1200;
-  const h = el ? Math.ceil(el.offsetHeight) : 700;
+/** 尺寸补偿层：transform 不影响布局，需要本层撑起滚动区。
+ *  尺寸全部由数据推导、不测量 DOM——此前用 offsetWidth 测量并与
+ *  画布 min-width:100% 形成反馈回路，每次缩放画布都会被撑大且缩不回去。 */
+
+/** 概览瓦片画布尺寸：按瓦片数与视口宽推导（瓦片 250×170，间距 16，内边距 10） */
+const overviewGridSize = computed(() => {
+  const n = childTiles.value.length;
+  const gap = 16;
+  const pad = 10;
+  const avail = Math.max(250, viewportSize.value.w - 24);
+  const cols =
+    n <= 0
+      ? 1
+      : Math.min(
+          n,
+          Math.max(1, Math.floor((avail - pad * 2 + gap) / (250 + gap))),
+        );
+  const rows = Math.ceil(Math.max(1, n) / cols);
   return {
-    width: `${Math.ceil(w * scale.value)}px`,
-    height: `${Math.ceil(h * scale.value)}px`,
+    w: cols * 250 + (cols - 1) * gap + pad * 2,
+    h: rows * 170 + (rows - 1) * gap + pad * 2,
   };
 });
 
-function measureCanvas() {
-  const el = canvasEl.value;
-  if (el) {
-    // 触发依赖收集：布局尺寸变化时重算 scaler
-    void el.offsetWidth;
+const scalerStyle = computed(() => {
+  let size: { h: number; w: number };
+  if (isOverview.value) {
+    size = overviewGridSize.value;
+  } else if (coordinateMode.value && coordExtent.value) {
+    size = {
+      w: coordExtent.value.width * COORD_SCALE + 48,
+      h: coordExtent.value.height * COORD_SCALE + 48,
+    };
+  } else if (maxRow.value > 0) {
+    size = gridSize.value;
+  } else {
+    size = { h: 700, w: 1200 };
   }
-}
-
-watch([scale, viewMode, selectedSection, coordinateMode], () => {
-  void nextTick(measureCanvas);
+  return {
+    width: `${Math.ceil(size.w * scale.value)}px`,
+    height: `${Math.ceil(size.h * scale.value)}px`,
+  };
 });
 
 async function refreshAfterAction() {
@@ -1457,9 +1480,6 @@ const [BuryModal, burialModalApi] = useVbenModal({
 const [RepairModal, repairModalApi] = useVbenModal({
   connectedComponent: AfterSaleFormModal,
 });
-
-/** 概览瓦片模式（当前选中节点还有下级墓区） */
-const isOverview = computed(() => childTiles.value.length > 0);
 
 function onWheel(e: WheelEvent) {
   const vp = viewportEl.value;
@@ -1773,7 +1793,6 @@ onMounted(() => {
   if (vp && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
       viewportSize.value = { h: vp.clientHeight, w: vp.clientWidth };
-      void nextTick(measureCanvas);
     });
     resizeObserver.observe(vp);
   }
@@ -1945,7 +1964,6 @@ const sectionPathMap = computed(() => {
                 <!-- 父级概览：下级墓区瓦片（未到底层时展示） -->
                 <div
                   v-if="childTiles.length > 0"
-                  ref="canvasEl"
                   class="sec-tiles"
                   :style="{ transform: `scale(${scale})` }"
                 >
@@ -1999,7 +2017,6 @@ const sectionPathMap = computed(() => {
                 <!-- 坐标布局模式（不规则排布，如弧形生态葬） -->
                 <div
                   v-else-if="selectedSection && coordinateMode && coordExtent"
-                  ref="canvasEl"
                   class="map-canvas"
                   :style="{
                     transform: `scale(${scale})`,
@@ -2026,7 +2043,6 @@ const sectionPathMap = computed(() => {
                 <!-- 行列网格模式（虚拟化：只渲染可视窗口 ± 缓冲） -->
                 <div
                   v-else-if="selectedSection && maxRow > 0"
-                  ref="canvasEl"
                   class="map-canvas"
                   :style="{
                     transform: `scale(${scale})`,
@@ -2570,7 +2586,6 @@ const sectionPathMap = computed(() => {
 .map-canvas {
   position: relative;
   display: inline-block;
-  min-width: 100%;
   padding: 16px;
 
   /* 空位不渲染 DOM 后由背景承担格纹：起点对齐首格左上（PAD+RULER_W=56 / PAD+TOP_RULER_H=36），节奏 68×62。
