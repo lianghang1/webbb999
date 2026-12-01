@@ -119,7 +119,7 @@ const [Form, formApi] = useVbenForm({
       componentProps: ({ rootValues }) => ({ disabled: !!rootValues?.id }),
       defaultValue: false,
       fieldName: 'needEncrypt',
-      help: '开启后数据库仅保存密文，修改敏感值请使用列表页的「敏感」操作',
+      help: '开启后对外不展示真实值，修改敏感值请使用列表页的「敏感」操作',
       label: '敏感参数',
     },
     {

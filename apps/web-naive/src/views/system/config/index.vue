@@ -29,10 +29,11 @@ interface GridQueryParams {
 }
 
 function displayValue(row: SysConfig) {
-  const value = row.configValue;
-  if (value && typeof value === 'object' && 'encrypted' in value) {
-    return value.encrypted ? '••••••••（已加密）' : value.cipher || '—';
+  // 是否敏感由 needEncrypt 字段表达：敏感值出口恒为占位符，不展示真实内容
+  if (row.needEncrypt) {
+    return '••••••••（敏感，已隐藏）';
   }
+  const value = row.configValue;
   if (value === null || value === undefined || value === '') {
     return '—';
   }

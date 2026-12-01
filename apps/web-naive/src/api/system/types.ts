@@ -219,17 +219,11 @@ export interface DictOptionValue {
   sortNo?: number;
 }
 
-/** 敏感参数密文出口（后端 SecretCipher） */
-export interface SecretCipher {
-  cipher: string;
-  encrypted: boolean;
-}
-
 export interface SysConfig {
   configGroup?: string;
   configKey: string;
-  /** 后端 ConfigVO：敏感值以密文对象返回，非敏感值为明文 */
-  configValue?: SecretCipher | string;
+  /** 后端 ConfigVO：needEncrypt=true 时为占位符（非真实值），false 时为明文 */
+  configValue?: string;
   createBy?: string;
   createTime?: string;
   id: Id;

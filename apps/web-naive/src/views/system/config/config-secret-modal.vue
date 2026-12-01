@@ -102,7 +102,7 @@ async function loadPlain() {
           </div>
         </div>
         <NTag :type="needEncrypt ? 'error' : 'default'" size="small" round>
-          {{ needEncrypt ? '加密存储' : '明文存储' }}
+          {{ needEncrypt ? '敏感参数' : '普通参数' }}
         </NTag>
       </div>
 
@@ -152,9 +152,9 @@ async function loadPlain() {
         class="flex items-center justify-between rounded-lg border border-muted p-3"
       >
         <div>
-          <div class="text-sm font-medium">加密存储</div>
+          <div class="text-sm font-medium">敏感参数</div>
           <div class="text-xs text-muted-foreground">
-            开启后数据库仅保存密文，列表页不回显明文
+            开启后常规接口不返回真实值，查看/修改需单独授权
           </div>
         </div>
         <NSwitch v-model:value="needEncrypt" />

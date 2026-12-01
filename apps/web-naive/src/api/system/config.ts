@@ -3,7 +3,6 @@ import type {
   Id,
   IdRequest,
   PageResult,
-  SecretCipher,
   SysConfig,
   SysDict,
   SysDictOption,
@@ -100,9 +99,9 @@ export const configApi = {
       id,
     } satisfies IdRequest);
   },
-  /** 单值取值；敏感值返回密文对象 */
+  /** 单值取值；敏感值返回占位符，非敏感返回明文 */
   value(configKey: string, group?: string) {
-    return get<null | SecretCipher | string>('/config/value', {
+    return get<null | string>('/config/value', {
       configKey,
       group,
     });
