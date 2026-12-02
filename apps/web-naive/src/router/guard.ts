@@ -91,13 +91,17 @@ function setupAccessGuard(router: Router) {
     }
     try {
       // 生成路由表
-      // 当前登录用户拥有的角色标识列表
+      // vben 的 frontend 模式按 roles 过滤路由 authority。后端同时下发角色码与
+      // 权限码（PERM_*），菜单 authority 用权限码配置，因此这里把两者合并传入，
+      // 让 authority 既能按角色也能按权限码匹配。
       const userInfo = userStore.userInfo || (await authStore.fetchUserInfo());
       const userRoles = userInfo.roles ?? [];
+      const userPermissions = accessStore.accessCodes ?? [];
+      const accessTokens = [...new Set([...userRoles, ...userPermissions])];
 
       // 生成菜单和路由
       const { accessibleMenus, accessibleRoutes } = await generateAccess({
-        roles: userRoles,
+        roles: accessTokens,
         router,
         // 则会在菜单中显示，但是访问会被重定向到403
         routes: accessRoutes,

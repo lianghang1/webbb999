@@ -1,8 +1,6 @@
 <script lang="ts" setup>
 import type { FileDTO } from '#/api/system/file';
 
-import { ref } from 'vue';
-
 import { Page, useVbenModal } from '@vben/common-ui';
 
 import { NButton, NImage, NTag, NTooltip } from 'naive-ui';
@@ -13,8 +11,6 @@ import { fileApi } from '#/api';
 import FileUploadModal from './file-upload-modal.vue';
 
 defineOptions({ name: 'SystemFile' });
-
-const totalText = ref('共 0 条');
 
 interface GridQueryParams {
   form?: {
@@ -112,12 +108,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
             params.EQ_fileType = form.fileType;
           }
           const result = await fileApi.list(params);
-          const items = result.list as FileDTO[];
-          const totalBytes = items.reduce(
-            (sum, item) => sum + (item.fileSize || 0),
-            0,
-          );
-          totalText.value = `共 ${result.total} 条 · 本页 ${formatSize(totalBytes)}`;
           return { items: result.list, total: result.total };
         },
       },
@@ -143,9 +133,6 @@ function openUpload() {
         <NButton size="small" type="primary" @click="openUpload">
           上传文件
         </NButton>
-        <span class="text-xs text-muted-foreground self-center">{{
-          totalText
-        }}</span>
       </template>
       <template #preview="{ row }">
         <NImage

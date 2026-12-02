@@ -1,9 +1,7 @@
 <script lang="ts" setup>
 import type { SysMenu } from '#/api/system/types';
 
-import { ref } from 'vue';
-
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 
 import { NButton, NDropdown, NTag } from 'naive-ui';
 
@@ -50,8 +48,6 @@ function filterTree(
   }
   return result;
 }
-
-const totalCount = ref(0);
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -122,7 +118,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'actions',
         fixed: 'right',
         title: '操作',
-        width: 130,
+        width: 150,
         slots: { default: 'actions' },
       },
     ],
@@ -130,7 +126,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form }: GridQueryParams) => {
           const list = await menuApi.tree();
-          totalCount.value = list.length;
           return { items: filterTree(list, form), total: list.length };
         },
       },
@@ -146,7 +141,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
-const [MenuModal, menuModalApi] = useVbenModal({
+const [MenuModal, menuModalApi] = useVbenDrawer({
   connectedComponent: MenuFormModal,
 });
 
@@ -203,7 +198,6 @@ function onRowAction(key: string, row: SysMenu) {
         <NButton size="small" type="primary" @click="openCreate()">
           新增菜单
         </NButton>
-        <span class="text-xs text-muted-foreground self-center">共 {{ totalCount }} 项</span>
       </template>
       <template #menuType="{ row }">
         <NTag
@@ -228,20 +222,22 @@ function onRowAction(key: string, row: SysMenu) {
         </NTag>
       </template>
       <template #actions="{ row }">
-        <NButton
-          size="tiny"
-          type="primary"
-          quaternary
-          @click="openEdit(row as SysMenu)"
-        >
-          编辑
-        </NButton>
-        <NDropdown
-          :options="rowActionOptions"
-          @select="(key: string) => onRowAction(key, row as SysMenu)"
-        >
-          <NButton size="tiny" quaternary>更多 ▾</NButton>
-        </NDropdown>
+        <div class="flex items-center justify-center gap-1">
+          <NButton
+            size="tiny"
+            type="primary"
+            quaternary
+            @click="openEdit(row as SysMenu)"
+          >
+            编辑
+          </NButton>
+          <NDropdown
+            :options="rowActionOptions"
+            @select="(key: string) => onRowAction(key, row as SysMenu)"
+          >
+            <NButton size="tiny" quaternary>更多 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
     </Grid>
     <MenuModal />

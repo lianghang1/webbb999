@@ -1,8 +1,6 @@
 <script lang="ts" setup>
 import type { SysTenantPackage } from '#/api/system/types';
 
-import { ref } from 'vue';
-
 import { Page, useVbenModal } from '@vben/common-ui';
 
 import { NButton, NDropdown, NTag } from 'naive-ui';
@@ -20,8 +18,6 @@ interface GridQueryParams {
   form?: { packageName?: string; packageCode?: string; status?: number };
   page: { currentPage: number; pageSize: number };
 }
-
-const totalText = ref('共 0 条');
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -85,7 +81,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'actions',
         fixed: 'right',
         title: '操作',
-        width: 130,
+        width: 150,
         slots: { default: 'actions' },
       },
     ],
@@ -102,7 +98,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
           if (form?.packageCode) params.CN_packageCode = form.packageCode;
           if (form?.status !== undefined) params.EQ_status = form.status;
           const result = await packageApi.listByPlan(params);
-          totalText.value = `共 ${result.total} 条`;
           return { items: result.list, total: result.total };
         },
       },
@@ -175,9 +170,6 @@ function formatTime(value?: string) {
         <NButton size="small" type="primary" @click="openCreate">
           新增套餐
         </NButton>
-        <span class="text-xs text-muted-foreground self-center">{{
-          totalText
-        }}</span>
       </template>
       <template #menuCount="{ row }">
         <span :class="row.menuCount ? '' : 'text-muted-foreground'">{{
@@ -202,20 +194,22 @@ function formatTime(value?: string) {
         {{ formatTime(row.createTime) }}
       </template>
       <template #actions="{ row }">
-        <NButton
-          size="tiny"
-          type="primary"
-          quaternary
-          @click="onAssignMenus(row as SysTenantPackage)"
-        >
-          菜单
-        </NButton>
-        <NDropdown
-          :options="rowActionOptions"
-          @select="(key: string) => onRowAction(key, row as SysTenantPackage)"
-        >
-          <NButton size="tiny" quaternary>更多 ▾</NButton>
-        </NDropdown>
+        <div class="flex items-center justify-center gap-1">
+          <NButton
+            size="tiny"
+            type="primary"
+            quaternary
+            @click="onAssignMenus(row as SysTenantPackage)"
+          >
+            菜单
+          </NButton>
+          <NDropdown
+            :options="rowActionOptions"
+            @select="(key: string) => onRowAction(key, row as SysTenantPackage)"
+          >
+            <NButton size="tiny" quaternary>更多 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
     </Grid>
     <PackageModal />

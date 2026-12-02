@@ -1,65 +1,66 @@
 <script setup lang="ts">
-import type { BasicOption } from '@vben/types';
-
-import type { VbenFormSchema } from '#/adapter/form';
-
-import { computed, onMounted, ref } from 'vue';
-
-import { ProfileBaseSetting } from '@vben/common-ui';
+import { onMounted, ref } from 'vue';
 
 import { getUserInfoApi } from '#/api';
 
-const profileBaseSettingRef = ref();
+defineOptions({ name: 'ProfileBaseSetting' });
 
-const MOCK_ROLES_OPTIONS: BasicOption[] = [
-  {
-    label: '管理员',
-    value: 'super',
-  },
-  {
-    label: '用户',
-    value: 'user',
-  },
-  {
-    label: '测试',
-    value: 'test',
-  },
-];
-
-const formSchema = computed((): VbenFormSchema[] => {
-  return [
-    {
-      fieldName: 'realName',
-      component: 'Input',
-      label: '姓名',
-    },
-    {
-      fieldName: 'username',
-      component: 'Input',
-      label: '用户名',
-    },
-    {
-      fieldName: 'roles',
-      component: 'Select',
-      componentProps: {
-        mode: 'tags',
-        options: MOCK_ROLES_OPTIONS,
-      },
-      label: '角色',
-    },
-    {
-      fieldName: 'introduction',
-      component: 'Textarea',
-      label: '个人简介',
-    },
-  ];
+/**
+ * 基本设置：后端 /auth/me 只提供账号/姓名/角色/租户/账号类型，
+ * 且暂无"更新本人资料"接口，因此以只读方式展示真实身份信息，
+ * 不提供假的编辑能力，避免误导用户。
+ */
+interface ProfileInfo {
+  username: string;
+  realName: string;
+  rolesText: string;
+  tenantId: string;
+  accountType: string;
+}
+const info = ref<ProfileInfo>({
+  username: '-',
+  realName: '-',
+  rolesText: '-',
+  tenantId: '-',
+  accountType: '-',
 });
+
+const fields = [
+  { key: 'username', label: '账号' },
+  { key: 'realName', label: '姓名' },
+  { key: 'rolesText', label: '角色' },
+  { key: 'tenantId', label: '租户 ID' },
+  { key: 'accountType', label: '账号类型' },
+] as const;
 
 onMounted(async () => {
   const data = await getUserInfoApi();
-  profileBaseSettingRef.value.getFormApi().setValues(data);
+  info.value = {
+    username: data.username ?? '-',
+    realName: data.realName ?? '-',
+    rolesText: (data.roles ?? []).join('、') || '未分配角色',
+    tenantId: data.tenantId ?? '-',
+    accountType: data.accountType ?? '-',
+  };
 });
 </script>
+
 <template>
-  <ProfileBaseSetting ref="profileBaseSettingRef" :form-schema="formSchema" />
+  <div class="max-w-2xl">
+    <p class="mb-4 text-sm text-muted-foreground">
+      以下身份信息来自登录账号，暂不支持自行修改；如需变更请联系管理员。
+    </p>
+    <div class="flex flex-col gap-3">
+      <div
+        v-for="field in fields"
+        :key="field.key"
+        class="flex items-center gap-4 rounded-lg border border-border px-4 py-3"
+      >
+        <span class="w-24 flex-none text-sm text-muted-foreground">{{
+          field.label
+        }}</span>
+        <span class="text-sm">{{ info[field.key] }}</span>
+      </div>
+    </div>
+  </div>
 </template>

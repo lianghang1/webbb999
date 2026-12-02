@@ -1,43 +1,75 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { NButton } from 'naive-ui';
 
-import { ProfileSecuritySetting } from '@vben/common-ui';
+defineOptions({ name: 'ProfileSecuritySetting' });
 
-const formSchema = computed(() => {
-  return [
-    {
-      value: true,
-      fieldName: 'accountPassword',
-      label: '账户密码',
-      description: '当前密码强度：强',
-    },
-    {
-      value: true,
-      fieldName: 'securityPhone',
-      label: '密保手机',
-      description: '已绑定手机：138****8293',
-    },
-    {
-      value: true,
-      fieldName: 'securityQuestion',
-      label: '密保问题',
-      description: '未设置密保问题，密保问题可有效保护账户安全',
-    },
-    {
-      value: true,
-      fieldName: 'securityEmail',
-      label: '备用邮箱',
-      description: '已绑定邮箱：ant***sign.com',
-    },
-    {
-      value: false,
-      fieldName: 'securityMfa',
-      label: 'MFA 设备',
-      description: '未绑定 MFA 设备，绑定后，可以进行二次确认',
-    },
-  ];
-});
+const emit = defineEmits<{ (e: 'goPassword'): void }>();
+
+/**
+ * 安全设置：只展示后端真实具备的能力。
+ * 后端 /auth/me + /auth/change-password 仅提供账户密码管理，
+ * 暂无密保手机/邮箱/MFA/密保问题接口，故不展示假的绑定信息，
+ * 明确标注"暂未开放"，避免误导用户。
+ */
+const securityItems = [
+  {
+    label: '账户密码',
+    desc: '已设置。定期更换密码可提升账号安全。',
+    status: 'available',
+  },
+  {
+    label: '密保手机',
+    desc: '暂未开放',
+    status: 'soon',
+  },
+  {
+    label: '备用邮箱',
+    desc: '暂未开放',
+    status: 'soon',
+  },
+  {
+    label: 'MFA 设备',
+    desc: '暂未开放',
+    status: 'soon',
+  },
+  {
+    label: '密保问题',
+    desc: '暂未开放',
+    status: 'soon',
+  },
+];
+
+function goPassword() {
+  emit('goPassword');
+}
 </script>
+
 <template>
-  <ProfileSecuritySetting :form-schema="formSchema" />
+  <div class="max-w-2xl">
+    <p class="mb-4 text-sm text-muted-foreground">
+      以下为当前账号已启用与规划中的安全措施。标记「暂未开放」的能力后端尚未提供，暂不可配置。
+    </p>
+    <div class="flex flex-col gap-3">
+      <div
+        v-for="item in securityItems"
+        :key="item.label"
+        class="flex items-center justify-between rounded-lg border border-border px-4 py-3"
+      >
+        <div>
+          <div class="text-sm font-medium">{{ item.label }}</div>
+          <div class="text-xs text-muted-foreground">{{ item.desc }}</div>
+        </div>
+        <NButton
+          v-if="item.status === 'available'"
+          size="tiny"
+          quaternary
+          type="primary"
+          @click="goPassword"
+        >
+          前往修改
+        </NButton>
+        <span v-else class="text-xs text-muted-foreground">暂未开放</span>
+      </div>
+    </div>
+  </div>
 </template>

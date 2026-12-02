@@ -3,7 +3,7 @@ import type { SysRole } from '#/api/system/types';
 
 import { computed, onMounted, ref } from 'vue';
 
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 import { useUserStore } from '@vben/stores';
 
 import { NButton, NDropdown, NSwitch, NTag } from 'naive-ui';
@@ -35,7 +35,6 @@ interface GridQueryParams {
 }
 
 const tenantOptions = ref<{ label: string; value: string }[]>([]);
-const totalText = ref('共 0 条');
 
 async function loadTenants() {
   if (!isPlatformAdmin.value) {
@@ -161,7 +160,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'actions',
         fixed: 'right',
         title: '操作',
-        width: 130,
+        width: 150,
         slots: { default: 'actions' },
       },
     ],
@@ -190,10 +189,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
             params.EQ_tenantId = form.tenantId;
           }
           const result = await roleApi.listByPlan(params);
-          const enabled = (result.list as SysRole[]).filter(
-            (i) => i.status === 1,
-          ).length;
-          totalText.value = `共 ${result.total} 条 · 本页启用 ${enabled}`;
           return { items: result.list, total: result.total };
         },
       },
@@ -202,7 +197,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
-const [RoleModal, roleModalApi] = useVbenModal({
+const [RoleModal, roleModalApi] = useVbenDrawer({
   connectedComponent: RoleFormModal,
 });
 const [MenuAssignModalComp, menuAssignApi] = useVbenModal({
@@ -317,15 +312,14 @@ function formatTime(value?: string) {
   <Page auto-content-height title="角色管理">
     <Grid>
       <template #toolbar-actions>
-        <NButton size="small" type="primary" @click="openCreate">
-          新增角色
-        </NButton>
-        <NDropdown :options="batchActions" @select="onBatchAction">
-          <NButton size="small">批量操作 ▾</NButton>
-        </NDropdown>
-        <span class="text-xs text-muted-foreground self-center">{{
-          totalText
-        }}</span>
+        <div class="flex items-center gap-2">
+          <NButton size="small" type="primary" @click="openCreate">
+            新增角色
+          </NButton>
+          <NDropdown :options="batchActions" @select="onBatchAction">
+            <NButton size="small">批量操作 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
       <template #roleName="{ row }">
         <span>{{ row.roleName }}</span>
@@ -358,21 +352,23 @@ function formatTime(value?: string) {
         {{ formatTime(row.createTime) }}
       </template>
       <template #actions="{ row }">
-        <NButton
-          size="tiny"
-          type="primary"
-          quaternary
-          :disabled="!!row.builtIn"
-          @click="openEdit(row as SysRole)"
-        >
-          编辑
-        </NButton>
-        <NDropdown
-          :options="rowActionOptions"
-          @select="(key: string) => onRowAction(key, row as SysRole)"
-        >
-          <NButton size="tiny" quaternary>更多 ▾</NButton>
-        </NDropdown>
+        <div class="flex items-center justify-center gap-1">
+          <NButton
+            size="tiny"
+            type="primary"
+            quaternary
+            :disabled="!!row.builtIn"
+            @click="openEdit(row as SysRole)"
+          >
+            编辑
+          </NButton>
+          <NDropdown
+            :options="rowActionOptions"
+            @select="(key: string) => onRowAction(key, row as SysRole)"
+          >
+            <NButton size="tiny" quaternary>更多 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
     </Grid>
     <RoleModal />

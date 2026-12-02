@@ -5,7 +5,7 @@ import type { SysRole } from '#/api/system/types';
 
 import { computed, ref } from 'vue';
 
-import { useVbenModal, z } from '@vben/common-ui';
+import { useVbenDrawer, z } from '@vben/common-ui';
 import { useUserStore } from '@vben/stores';
 
 import { useVbenForm } from '#/adapter/form';
@@ -222,9 +222,8 @@ async function loadDepts(tenantId?: string) {
   deptOptions.value = toTreeOptions(tree);
 }
 
-const [Modal, modalApi] = useVbenModal<ModalData>({
-  class: 'w-[640px]',
-  fullscreenButton: false,
+const [Drawer, modalApi] = useVbenDrawer<ModalData>({
+  class: 'w-[560px]',
   onCancel() {
     modalApi.close();
   },
@@ -289,7 +288,7 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
 </script>
 
 <template>
-  <Modal>
+  <Drawer>
     <Form />
-  </Modal>
+  </Drawer>
 </template>

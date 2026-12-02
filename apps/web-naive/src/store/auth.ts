@@ -27,38 +27,55 @@ export const useAuthStore = defineStore('auth', () => {
 
   const loginLoading = ref(false);
 
+  /** 登录阶段产出：租户待选（第一步返回租户列表，由页面弹窗让用户选） */
+  interface LoginTenantSelect {
+    needSelectTenant: true;
+    tenants: Array<{
+      tenantCode: string;
+      tenantId: string;
+      tenantName: string;
+    }>;
+  }
+
   /**
-   * 异步处理登录操作
-   * Asynchronously handle the login process
-   * @param params 登录表单数据
+   * 异步处理登录操作。
+   *
+   * 对齐后端两步登录：
+   * - 第一步不传 tenantCode，后端若返回 needSelectTenant，本方法原样返回租户列表，
+   *   由页面弹窗让用户选择租户后，带 tenantCode 再次调用本方法；
+   * - 带 tenantCode 后签发 token，装配用户信息与权限，跳转首页。
+   *
+   * 登录失败（凭证错、需验证码、账号锁定等）时错误原样抛出，页面据此决定
+   * 是否展示验证码输入框；不在这里吞错误、不自动选第一个租户。
+   *
+   * @param params 登录表单数据，可含 captchaId/captchaCode/tenantCode
    */
   async function authLogin(
     params: Recordable<any>,
     onSuccess?: () => Promise<void> | void,
   ) {
-    // 异步处理用户登录操作并获取 token
     let userInfo: null | UserInfo = null;
     try {
       loginLoading.value = true;
 
-      // 只透传后端 LoginRequest 认识的字段；滑块验证码首次登录不要求，跳过
+      // 只透传后端 LoginRequest 认识的字段
       const loginParams = {
         username: params.username,
         password: params.password,
         authType: 'PASSWORD',
+        ...(params.captchaId ? { captchaId: params.captchaId } : {}),
+        ...(params.captchaCode ? { captchaCode: params.captchaCode } : {}),
+        ...(params.tenantCode ? { tenantCode: params.tenantCode } : {}),
       };
-      let result = await loginApi(loginParams);
+      const result = await loginApi(loginParams);
 
-      // 后端两步登录：先返回租户列表，自动选第一个租户完成登录
+      // 第一步：后端要求选择租户，交由页面弹窗处理，不自动登录
       if (result.needSelectTenant) {
-        const first = result.tenants?.[0];
-        if (!first) {
-          throw new Error('账号未开通任何有效租户');
-        }
-        result = await loginApi({
-          ...loginParams,
-          tenantCode: first.tenantCode,
-        });
+        return {
+          userInfo: null,
+          needSelectTenant: true as const,
+          tenants: result.tenants ?? [],
+        } satisfies LoginTenantSelect & { userInfo: null };
       }
 
       const accessToken = result.token ?? null;
@@ -103,6 +120,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     return {
       userInfo,
+      needSelectTenant: false as const,
     };
   }
 

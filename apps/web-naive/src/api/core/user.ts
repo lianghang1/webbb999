@@ -11,7 +11,9 @@ export async function getUserInfoApi(): Promise<UserInfo> {
   return {
     avatar: '',
     desc: me.accountType,
-    homePath: '/dashboard/analytics',
+    // 登录后落到真实数据工作台（数据来自后端各模块 total），
+    // 不用 analytics 演示页（其图表为写死的假数据）。
+    homePath: '/dashboard/workspace',
     realName: me.displayName || me.accountNo,
     roles: me.roles ?? [],
     token: '',

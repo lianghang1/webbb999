@@ -52,18 +52,14 @@ export interface FileUploadForm {
 export const fileApi = {
   /** 上传（file 必填，thumbnail 可选，其余进表单） */
   upload(file: File, form: FileUploadForm = {}, thumbnail?: File) {
-    const data = new FormData();
-    data.append('file', file);
+    // 必须用 RequestClient.upload()：它负责构造 FormData 并设置 multipart 头。
+    // 用 post() 传 FormData 会被默认 application/json 头序列化成 {"file":{}}，
+    // 后端收到非 multipart 请求而报 1500（上传一点保存就失败）。
+    const payload: Record<string, any> & { file: File } = { file, ...form };
     if (thumbnail) {
-      data.append('thumbnail', thumbnail);
+      payload.thumbnail = thumbnail;
     }
-    Object.entries(form).forEach(([key, value]) => {
-      if (value !== undefined && value !== null) {
-        data.append(key, String(value));
-      }
-    });
-    // 不手动设置 Content-Type：浏览器需自动生成带 boundary 的 multipart 头
-    return requestClient.post<FileDTO>('/file/upload', data);
+    return requestClient.upload<FileDTO>('/file/upload', payload);
   },
   get(id: Id) {
     return get<FileDTO>('/file/get', { id });
@@ -93,12 +89,12 @@ export const fileApi = {
     return requestClient.post<MultipartInitResult>('/file/initiate', data);
   },
   uploadPart(file: File, part: { fileId: Id; partNumber: number }) {
-    const data = new FormData();
-    data.append('file', file);
-    data.append('fileId', part.fileId);
-    data.append('partNumber', String(part.partNumber));
-    // 不手动设置 Content-Type：浏览器需自动生成带 boundary 的 multipart 头
-    return requestClient.post<SysFilePart>('/file/upload-part', data);
+    // 同 upload()：分片上传也走 upload()，保证 multipart 头正确
+    return requestClient.upload<SysFilePart>('/file/upload-part', {
+      file,
+      fileId: part.fileId,
+      partNumber: String(part.partNumber),
+    });
   },
   complete(id: Id) {
     return requestClient.post<null>('/file/complete', {

@@ -3,7 +3,7 @@ import type { SysTenant } from '#/api/system/types';
 
 import { onMounted, ref } from 'vue';
 
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 
 import { NButton, NDropdown, NTag } from 'naive-ui';
 
@@ -38,8 +38,6 @@ interface GridQueryParams {
   form?: { status?: number; tenantName?: string; tenantCode?: string };
   page: { currentPage: number; pageSize: number };
 }
-
-const totalText = ref('共 0 条');
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -107,7 +105,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'actions',
         fixed: 'right',
         title: '操作',
-        width: 130,
+        width: 150,
         slots: { default: 'actions' },
       },
     ],
@@ -124,7 +122,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
           if (form?.tenantCode) params.CN_tenantCode = form.tenantCode;
           if (form?.status !== undefined) params.EQ_status = form.status;
           const result = await tenantApi.list(params);
-          totalText.value = `共 ${result.total} 条`;
           return { items: result.list, total: result.total };
         },
       },
@@ -134,7 +131,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
-const [TenantModal, tenantModalApi] = useVbenModal({
+const [TenantModal, tenantModalApi] = useVbenDrawer({
   connectedComponent: TenantFormModal,
 });
 
@@ -199,9 +196,6 @@ function formatTime(value?: string) {
         <NButton size="small" type="primary" @click="openCreate">
           新增租户
         </NButton>
-        <span class="text-xs text-muted-foreground self-center">{{
-          totalText
-        }}</span>
       </template>
       <template #tenantName="{ row }">
         <span>{{ row.tenantName }}</span>
@@ -239,20 +233,22 @@ function formatTime(value?: string) {
         {{ formatTime(row.createTime) }}
       </template>
       <template #actions="{ row }">
-        <NButton
-          size="tiny"
-          type="success"
-          quaternary
-          @click="enterTenant(row as SysTenant)"
-        >
-          进入
-        </NButton>
-        <NDropdown
-          :options="rowActionOptions"
-          @select="(key: string) => onRowAction(key, row as SysTenant)"
-        >
-          <NButton size="tiny" quaternary>更多 ▾</NButton>
-        </NDropdown>
+        <div class="flex items-center justify-center gap-1">
+          <NButton
+            size="tiny"
+            type="success"
+            quaternary
+            @click="enterTenant(row as SysTenant)"
+          >
+            进入
+          </NButton>
+          <NDropdown
+            :options="rowActionOptions"
+            @select="(key: string) => onRowAction(key, row as SysTenant)"
+          >
+            <NButton size="tiny" quaternary>更多 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
     </Grid>
     <TenantModal />

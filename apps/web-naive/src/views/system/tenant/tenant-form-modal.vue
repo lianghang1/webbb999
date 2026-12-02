@@ -3,7 +3,7 @@ import type { SysTenant } from '#/api/system/types';
 
 import { ref } from 'vue';
 
-import { useVbenModal, z } from '@vben/common-ui';
+import { useVbenDrawer, z } from '@vben/common-ui';
 
 import { useVbenForm } from '#/adapter/form';
 import { message } from '#/adapter/naive';
@@ -200,9 +200,8 @@ const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
 });
 
-const [Modal, modalApi] = useVbenModal<ModalData>({
-  class: 'w-[660px]',
-  fullscreenButton: false,
+const [Drawer, modalApi] = useVbenDrawer<ModalData>({
+  class: 'w-[560px]',
   onCancel() {
     modalApi.close();
   },
@@ -242,7 +241,7 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
 </script>
 
 <template>
-  <Modal>
+  <Drawer>
     <Form />
-  </Modal>
+  </Drawer>
 </template>

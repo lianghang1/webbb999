@@ -169,20 +169,22 @@ function formatTime(value?: string) {
         {{ formatTime(row.createTime) }}
       </template>
       <template #actions="{ row }">
-        <NButton
-          size="tiny"
-          type="info"
-          quaternary
-          @click="openOptions(row as SysDict)"
-        >
-          字典项
-        </NButton>
-        <NDropdown
-          :options="rowActionOptions"
-          @select="(key: string) => onRowAction(key, row as SysDict)"
-        >
-          <NButton size="tiny" quaternary>更多 ▾</NButton>
-        </NDropdown>
+        <div class="flex items-center justify-center gap-1">
+          <NButton
+            size="tiny"
+            type="info"
+            quaternary
+            @click="openOptions(row as SysDict)"
+          >
+            字典项
+          </NButton>
+          <NDropdown
+            :options="rowActionOptions"
+            @select="(key: string) => onRowAction(key, row as SysDict)"
+          >
+            <NButton size="tiny" quaternary>更多 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
     </Grid>
     <DictModal />

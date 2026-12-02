@@ -28,7 +28,6 @@ interface GridQueryParams {
 }
 
 const loading = ref(false);
-const totalText = ref('在线会话 0 · 在线账号 0 · 活跃租户 0');
 const tenantNames = ref<Record<string, string>>({});
 
 function tenantLabel(tenantId?: string) {
@@ -115,10 +114,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
                   s.displayName?.toLowerCase().includes(key)
                 : true,
             );
-            const accounts = new Set(items.map((item) => item.accountId)).size;
-            const tenantCount = new Set(items.map((item) => item.tenantId))
-              .size;
-            totalText.value = `在线会话 ${items.length} · 在线账号 ${accounts} · 活跃租户 ${tenantCount}`;
             return { items, total: items.length };
           } finally {
             loading.value = false;
@@ -153,9 +148,6 @@ function kickOut(row: OnlineFlatRow) {
         <NButton size="small" :loading="loading" @click="gridApi.query()">
           刷新
         </NButton>
-        <span class="text-xs text-muted-foreground self-center">{{
-          totalText
-        }}</span>
       </template>
       <template #tenantId="{ row }">
         <NTag size="small" :bordered="false">

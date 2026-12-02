@@ -1,9 +1,7 @@
 <script lang="ts" setup>
 import type { SysConfig } from '#/api/system/types';
 
-import { ref } from 'vue';
-
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
 import { NButton, NDropdown, NTag, NTooltip } from 'naive-ui';
 
@@ -11,12 +9,10 @@ import { dialog, message } from '#/adapter/naive';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { configApi } from '#/api';
 
-import ConfigFormModal from './config-form-modal.vue';
+import ConfigFormDrawer from './config-form-drawer.vue';
 import ConfigSecretModal from './config-secret-modal.vue';
 
 defineOptions({ name: 'SystemConfig' });
-
-const totalText = ref('共 0 条');
 
 interface GridQueryParams {
   form?: {
@@ -112,7 +108,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'actions',
         fixed: 'right',
         title: '操作',
-        width: 130,
+        width: 150,
         slots: { default: 'actions' },
       },
     ],
@@ -136,9 +132,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
             params.EQ_needEncrypt = form.needEncrypt;
           }
           const result = await configApi.list(params);
-          const items = result.list as SysConfig[];
-          const secretCount = items.filter((item) => item.needEncrypt).length;
-          totalText.value = `共 ${result.total} 条 · 本页敏感 ${secretCount}`;
           return { items: result.list, total: result.total };
         },
       },
@@ -147,8 +140,9 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
-const [ConfigModal, configModalApi] = useVbenModal({
-  connectedComponent: ConfigFormModal,
+// 参数表单字段多（含 JSON 可视化编辑），用抽屉替代弹窗，操作空间更充足
+const [ConfigDrawer, configModalApi] = useVbenDrawer({
+  connectedComponent: ConfigFormDrawer,
 });
 const [SecretModal, secretModalApi] = useVbenModal({
   connectedComponent: ConfigSecretModal,
@@ -214,9 +208,6 @@ function onRowAction(key: string, row: SysConfig) {
         <NButton size="small" type="primary" @click="openCreate">
           新增参数
         </NButton>
-        <span class="text-xs text-muted-foreground self-center">{{
-          totalText
-        }}</span>
       </template>
       <template #configValue="{ row }">
         <NTooltip :disabled="!row.needEncrypt">
@@ -244,23 +235,25 @@ function onRowAction(key: string, row: SysConfig) {
         </NTag>
       </template>
       <template #actions="{ row }">
-        <NButton
-          size="tiny"
-          quaternary
-          type="primary"
-          @click="openEdit(row as SysConfig)"
-        >
-          编辑
-        </NButton>
-        <NDropdown
-          :options="rowActionOptions"
-          @select="(key: string) => onRowAction(key, row as SysConfig)"
-        >
-          <NButton size="tiny" quaternary>更多 ▾</NButton>
-        </NDropdown>
+        <div class="flex items-center justify-center gap-1">
+          <NButton
+            size="tiny"
+            quaternary
+            type="primary"
+            @click="openEdit(row as SysConfig)"
+          >
+            编辑
+          </NButton>
+          <NDropdown
+            :options="rowActionOptions"
+            @select="(key: string) => onRowAction(key, row as SysConfig)"
+          >
+            <NButton size="tiny" quaternary>更多 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
     </Grid>
-    <ConfigModal />
+    <ConfigDrawer />
     <SecretModal />
   </Page>
 </template>

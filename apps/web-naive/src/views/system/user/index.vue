@@ -5,7 +5,7 @@ import type { SysUser } from '#/api/system/types';
 
 import { computed, onMounted, ref } from 'vue';
 
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 import { useUserStore } from '@vben/stores';
 
 import {
@@ -145,9 +145,6 @@ async function loadOptions() {
 
 onMounted(loadOptions);
 
-// ===== 工具栏轻量统计（取代顶部统计卡） =====
-const totalText = ref('共 0 条');
-
 // ===== 右侧用户表格 =====
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -267,7 +264,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'actions',
         fixed: 'right',
         title: '操作',
-        width: 130,
+        width: 150,
         slots: { default: 'actions' },
       },
     ],
@@ -310,10 +307,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
             }
           }
           const result = await userApi.list(params);
-          const enabled = (result.list as SysUser[]).filter(
-            (i) => i.status === 1,
-          ).length;
-          totalText.value = `共 ${result.total} 条 · 本页启用 ${enabled}`;
           return { items: result.list, total: result.total };
         },
       },
@@ -322,7 +315,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
-const [UserModal, userModalApi] = useVbenModal({
+const [UserModal, userModalApi] = useVbenDrawer({
   connectedComponent: UserFormModal,
 });
 const [ResetModal, resetModalApi] = useVbenModal({
@@ -495,15 +488,14 @@ function formatTime(value?: string) {
       <div class="h-full min-w-0 flex-1">
         <Grid>
           <template #toolbar-actions>
-            <NButton size="small" type="primary" @click="openCreate">
-              新增用户
-            </NButton>
-            <NDropdown :options="batchActions" @select="onBatchAction">
-              <NButton size="small">批量操作 ▾</NButton>
-            </NDropdown>
-            <span class="text-xs text-muted-foreground self-center">{{
-              totalText
-            }}</span>
+            <div class="flex items-center gap-2">
+              <NButton size="small" type="primary" @click="openCreate">
+                新增用户
+              </NButton>
+              <NDropdown :options="batchActions" @select="onBatchAction">
+                <NButton size="small">批量操作 ▾</NButton>
+              </NDropdown>
+            </div>
           </template>
           <template #nickname="{ row }">{{ row.nickname || '—' }}</template>
           <template #deptName="{ row }">
@@ -539,20 +531,22 @@ function formatTime(value?: string) {
             />
           </template>
           <template #actions="{ row }">
-            <NButton
-              size="tiny"
-              type="primary"
-              quaternary
-              @click="openEdit(row as SysUser)"
-            >
-              编辑
-            </NButton>
-            <NDropdown
-              :options="rowActionOptions"
-              @select="(key: string) => onRowAction(key, row as SysUser)"
-            >
-              <NButton size="tiny" quaternary>更多 ▾</NButton>
-            </NDropdown>
+            <div class="flex items-center justify-center gap-1">
+              <NButton
+                size="tiny"
+                type="primary"
+                quaternary
+                @click="openEdit(row as SysUser)"
+              >
+                编辑
+              </NButton>
+              <NDropdown
+                :options="rowActionOptions"
+                @select="(key: string) => onRowAction(key, row as SysUser)"
+              >
+                <NButton size="tiny" quaternary>更多 ▾</NButton>
+              </NDropdown>
+            </div>
           </template>
         </Grid>
       </div>

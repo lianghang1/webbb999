@@ -3,7 +3,7 @@ import type { DeptTreeNode } from '#/api/system/types';
 
 import { computed, onMounted, ref } from 'vue';
 
-import { Page, useVbenModal } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 import { useUserStore } from '@vben/stores';
 
 import { NButton, NDropdown, NTag } from 'naive-ui';
@@ -58,8 +58,6 @@ function filterTree(
   }
   return result;
 }
-
-const totalCount = ref(0);
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -120,7 +118,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: 'actions',
         fixed: 'right',
         title: '操作',
-        width: 130,
+        width: 150,
         slots: { default: 'actions' },
       },
     ],
@@ -129,7 +127,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
         query: async ({ form }: GridQueryParams) => {
           const tree = await deptApi.tree();
           const flat = flatten(tree);
-          totalCount.value = flat.length;
           return { items: filterTree(tree, form), total: flat.length };
         },
       },
@@ -153,7 +150,7 @@ function flatten(nodes: DeptTreeNode[]): DeptTreeNode[] {
   return out;
 }
 
-const [DeptModal, deptModalApi] = useVbenModal({
+const [DeptModal, deptModalApi] = useVbenDrawer({
   connectedComponent: DeptFormModal,
 });
 
@@ -210,7 +207,6 @@ function onRowAction(key: string, row: DeptTreeNode) {
         <NButton size="small" type="primary" @click="openCreate()">
           新增部门
         </NButton>
-        <span class="text-xs text-muted-foreground self-center">共 {{ totalCount }} 个部门</span>
       </template>
       <template #userCount="{ row }">
         <span :class="row.userCount ? '' : 'text-muted-foreground'">{{
@@ -239,20 +235,22 @@ function onRowAction(key: string, row: DeptTreeNode) {
         </NTag>
       </template>
       <template #actions="{ row }">
-        <NButton
-          size="tiny"
-          type="primary"
-          quaternary
-          @click="openEdit(row as DeptTreeNode)"
-        >
-          编辑
-        </NButton>
-        <NDropdown
-          :options="rowActionOptions"
-          @select="(key: string) => onRowAction(key, row as DeptTreeNode)"
-        >
-          <NButton size="tiny" quaternary>更多 ▾</NButton>
-        </NDropdown>
+        <div class="flex items-center justify-center gap-1">
+          <NButton
+            size="tiny"
+            type="primary"
+            quaternary
+            @click="openEdit(row as DeptTreeNode)"
+          >
+            编辑
+          </NButton>
+          <NDropdown
+            :options="rowActionOptions"
+            @select="(key: string) => onRowAction(key, row as DeptTreeNode)"
+          >
+            <NButton size="tiny" quaternary>更多 ▾</NButton>
+          </NDropdown>
+        </div>
       </template>
     </Grid>
     <DeptModal />

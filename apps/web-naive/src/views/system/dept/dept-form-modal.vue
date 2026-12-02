@@ -5,7 +5,7 @@ import type { SysDept } from '#/api/system/types';
 
 import { computed, ref } from 'vue';
 
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenDrawer } from '@vben/common-ui';
 import { useUserStore } from '@vben/stores';
 
 import { useVbenForm } from '#/adapter/form';
@@ -144,9 +144,8 @@ const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
 });
 
-const [Modal, modalApi] = useVbenModal<ModalData>({
-  class: 'w-[600px]',
-  fullscreenButton: false,
+const [Drawer, modalApi] = useVbenDrawer<ModalData>({
+  class: 'w-[560px]',
   onCancel() {
     modalApi.close();
   },
@@ -222,7 +221,7 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
 </script>
 
 <template>
-  <Modal>
+  <Drawer>
     <Form />
-  </Modal>
+  </Drawer>
 </template>
