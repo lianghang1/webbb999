@@ -1,4 +1,8 @@
-import { baseRequestClient, requestClient } from '#/api/request';
+import {
+  baseRequestClient,
+  logoutRequestClient,
+  requestClient,
+} from '#/api/request';
 
 export namespace AuthApi {
   /** 登录接口参数（对齐后端 LoginRequest） */
@@ -115,9 +119,13 @@ export async function refreshTokenApi() {
   );
 }
 
-/** 退出登录 */
+/**
+ * 退出登录。
+ * 走独立 client：logout 返回 401 时不再触发重新认证，避免
+ * 「401 → doReAuthenticate → logout → 401」死循环。
+ */
 export async function logoutApi() {
-  return requestClient.post('/auth/logout');
+  return logoutRequestClient.post('/auth/logout');
 }
 
 /** 获取用户权限码：从当前登录身份取 permissions */
