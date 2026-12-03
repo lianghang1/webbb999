@@ -234,3 +234,55 @@ export interface SysConfig {
   updateTime?: string;
   valueType?: string;
 }
+
+/** ============ 消息中心 ============ */
+
+/** 消息模板：一个模板覆盖多渠道内容 */
+export interface SysMessageTemplate {
+  channelContents?: string;
+  createTime?: string;
+  defaultChannel?: Id;
+  id: Id;
+  remark?: string;
+  status?: number;
+  templateCode: string;
+  templateName: string;
+  templateType?: string;
+  tenantId?: Id;
+  updateTime?: string;
+  variables?: string;
+}
+
+/** 统一消息记录：待发队列 + 发送台账 */
+export interface SysMessage {
+  bizId?: string;
+  channelCode?: string;
+  configId?: string;
+  content?: string;
+  createTime?: string;
+  failReason?: string;
+  id: Id;
+  maxRetry?: number;
+  nextSendTime?: string;
+  params?: string;
+  recipient?: string;
+  recipientName?: string;
+  retryCount?: number;
+  sentTime?: string;
+  status?: string;
+  templateCode?: string;
+  title?: string;
+}
+
+/** 站内信：铃铛数据源 */
+export interface SysUserMessage {
+  bizId?: string;
+  category?: string;
+  content?: string;
+  createTime?: string;
+  id: Id;
+  messageId?: Id;
+  readFlag?: boolean;
+  readTime?: string;
+  title: string;
+}
