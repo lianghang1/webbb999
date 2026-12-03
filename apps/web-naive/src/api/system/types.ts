@@ -284,5 +284,74 @@ export interface SysUserMessage {
   messageId?: Id;
   readFlag?: boolean;
   readTime?: string;
+  /** 公告置顶标记 */
+  topFlag?: boolean;
   title: string;
+}
+
+/** ============ 定时任务管理 ============ */
+
+/** 任务管理视图（代码注册表 + 表覆盖 + 最近执行） */
+export interface JobVO {
+  className?: string;
+  codeCron?: string;
+  cron?: string;
+  description?: string;
+  enabled?: boolean;
+  jobKey: string;
+  jobName: string;
+  lastRunStatus?: string;
+  lastRunTime?: string;
+  params?: Record<string, string>;
+  source?: string;
+}
+
+/** 任务执行日志 */
+export interface SysJobRunLog {
+  costMillis?: number;
+  endTime?: string;
+  errorMsg?: string;
+  id: Id;
+  jobKey?: string;
+  jobName?: string;
+  startTime?: string;
+  status?: string;
+  traceId?: string;
+}
+
+/** 任务配置保存请求 */
+export interface JobSaveRequest {
+  cron?: string;
+  description?: string;
+  enabled?: boolean;
+  jobKey: string;
+  params?: Record<string, string>;
+}
+
+/** ============ 通知公告 ============ */
+
+/** 公告视图（一条公告聚合一条，含已读统计） */
+export interface NoticeVO {
+  bizId: string;
+  content?: string;
+  createTime?: string;
+  publisher?: string;
+  publishStatus?: string;
+  publishTime?: string;
+  readCount?: number;
+  receiverCount?: number;
+  scopeType?: string;
+  scopeValue?: string;
+  title: string;
+  topFlag?: boolean;
+}
+
+/** 公告发布请求 */
+export interface NoticePublishRequest {
+  content: string;
+  publishTime?: string;
+  scopeType: string;
+  scopeValue?: string[];
+  title: string;
+  topFlag?: boolean;
 }
