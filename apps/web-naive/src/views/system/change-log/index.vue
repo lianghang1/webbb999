@@ -143,8 +143,11 @@ const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
   connectedComponent: DetailDrawerContent,
 });
 
-function openDetail(row: ChangeLogVO) {
-  detailDrawerApi.setData({ id: row.id });
+async function openDetail(row: ChangeLogVO) {
+  // 父组件负责取数并传完整 record，子组件纯渲染——避免 connectedComponent 下
+  // 子组件 watch 来不及捕获 setData 的时序问题。
+  const detail = await changeLogApi.get(String(row.id));
+  detailDrawerApi.setData({ record: detail });
   detailDrawerApi.open();
 }
 </script>
