@@ -97,6 +97,33 @@ const snapshot = computed<null | Snapshot>(() => {
 const historyIncomplete = computed(
   () => history.value.length > 0 && history.value[0]?.operateType !== 'INSERT',
 );
+
+interface ValueChain {
+  field: string;
+  values: { step: number; value?: null | string }[];
+}
+
+/**
+ * 字段值演变链：把同一字段在每次变更后的新值串成 a → b → c → d。
+ * UPDATE 只带变化的字段，因此某字段不在某一步出现时保持原值、链条跳过该步。
+ */
+const valueChains = computed<ValueChain[]>(() => {
+  const map = new Map<string, { step: number; value?: null | string }[]>();
+  history.value.forEach((item, idx) => {
+    if (item.operateType === 'DELETE') {
+      return;
+    }
+    (item.changes ?? []).forEach((c) => {
+      if (!c.field) {
+        return;
+      }
+      const values = map.get(c.field) ?? [];
+      values.push({ step: idx + 1, value: c.newValue });
+      map.set(c.field, values);
+    });
+  });
+  return [...map].map(([field, values]) => ({ field, values }));
+});
 </script>
 
 <template>
@@ -199,6 +226,41 @@ const historyIncomplete = computed(
           该记录的首条痕迹不是「新增」，说明它早于痕迹功能启用，最早状态无法回溯。
         </div>
         <NEmpty v-if="!history.length" description="无历史痕迹" size="small" />
+
+        <!-- 字段值演变链：直观看到同一字段从 a → b → c → d 的变化轨迹 -->
+        <div
+          v-if="valueChains.length"
+          class="rounded-md border border-border p-4"
+        >
+          <div class="mb-3 text-sm font-medium">
+            字段值演变（共 {{ history.length }} 步）
+          </div>
+          <div class="flex flex-col gap-2">
+            <div
+              v-for="chain in valueChains"
+              :key="chain.field"
+              class="flex flex-wrap items-center gap-2 text-sm"
+            >
+              <span class="w-44 shrink-0 font-medium text-muted-foreground">
+                {{ chain.field }}
+              </span>
+              <template v-for="(v, i) in chain.values" :key="v.step">
+                <NTag
+                  size="small"
+                  :type="i === chain.values.length - 1 ? 'primary' : 'default'"
+                  :bordered="false"
+                >
+                  {{ displayValue(v.value) }}
+                </NTag>
+                <span
+                  v-if="i < chain.values.length - 1"
+                  class="text-muted-foreground"
+                  >→</span>
+              </template>
+            </div>
+          </div>
+        </div>
+
         <div
           v-for="(item, idx) in history"
           :key="item.id ?? idx"
