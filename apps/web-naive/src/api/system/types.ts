@@ -355,3 +355,24 @@ export interface NoticePublishRequest {
   title: string;
   topFlag?: boolean;
 }
+
+/** ============ 数据变更痕迹 ============ */
+/** 字段级变更明细 */
+export interface FieldChangeVO {
+  field?: string;
+  newValue?: string;
+  oldValue?: string;
+}
+
+/** 数据变更痕迹视图 */
+export interface ChangeLogVO {
+  businessName?: string;
+  changes?: FieldChangeVO[];
+  id: Id;
+  occurredAt?: string;
+  operateType?: string;
+  operator?: string;
+  recordId?: string;
+  tableName?: string;
+  traceId?: string;
+}

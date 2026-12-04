@@ -1,4 +1,5 @@
 export * from './audit';
+export * from './change-log';
 export * from './config';
 export * from './file';
 export * from './iam';
