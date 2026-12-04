@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import type { ChangeLogVO } from '#/api/system/types';
 
+import { ref } from 'vue';
+
 import { Page, useVbenDrawer } from '@vben/common-ui';
 
 import { NButton, NTag } from 'naive-ui';
@@ -9,8 +11,13 @@ import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { changeLogApi } from '#/api';
 
 import DetailDrawerContent from './detail-drawer.vue';
+import OperatorView from './operator-view.vue';
+import TraceDrawerContent from './trace-drawer.vue';
 
 defineOptions({ name: 'SystemChangeLog' });
+
+type ViewMode = 'detail' | 'operator';
+const viewMode = ref<ViewMode>('detail');
 
 interface GridQueryParams {
   form?: {
@@ -106,7 +113,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
         width: 175,
         slots: { default: 'occurredAt' },
       },
-      { field: 'traceId', title: '链路ID', minWidth: 180 },
+      {
+        field: 'traceId',
+        title: '链路ID',
+        minWidth: 180,
+        slots: { default: 'traceId' },
+      },
       {
         field: 'actions',
         fixed: 'right',
@@ -143,18 +155,58 @@ const [DetailDrawer, detailDrawerApi] = useVbenDrawer({
   connectedComponent: DetailDrawerContent,
 });
 
+const [TraceDrawer, traceDrawerApi] = useVbenDrawer({
+  connectedComponent: TraceDrawerContent,
+});
+
+/** 按链路查看一次操作改了哪些记录——拉全量后交给抽屉按业务对象分组。 */
+async function openTrace(row: ChangeLogVO) {
+  if (!row.traceId) {
+    return;
+  }
+  const result = await changeLogApi.list({
+    EQ_traceId: row.traceId,
+    pageNum: 1,
+    pageSize: 200,
+  });
+  traceDrawerApi.setData({ traceId: row.traceId, records: result.list });
+  traceDrawerApi.open();
+}
+
 async function openDetail(row: ChangeLogVO) {
-  // 父组件负责取数并传完整 record，子组件纯渲染——避免 connectedComponent 下
+  // 父组件负责取数并传完整数据，子组件纯渲染——避免 connectedComponent 下
   // 子组件 watch 来不及捕获 setData 的时序问题。
-  const detail = await changeLogApi.get(String(row.id));
-  detailDrawerApi.setData({ record: detail });
+  const [detail, history] = await Promise.all([
+    changeLogApi.get(String(row.id)),
+    changeLogApi.history({
+      tableName: row.tableName ?? '',
+      recordId: row.recordId ?? '',
+    }),
+  ]);
+  detailDrawerApi.setData({ record: detail, history });
   detailDrawerApi.open();
 }
 </script>
 
 <template>
   <Page auto-content-height title="变更痕迹">
-    <Grid>
+    <div class="flex gap-2 px-4 pt-3">
+      <NButton
+        size="small"
+        :type="viewMode === 'detail' ? 'primary' : 'default'"
+        @click="viewMode = 'detail'"
+      >
+        变更明细
+      </NButton>
+      <NButton
+        size="small"
+        :type="viewMode === 'operator' ? 'primary' : 'default'"
+        @click="viewMode = 'operator'"
+      >
+        操作人视角
+      </NButton>
+    </div>
+    <Grid v-show="viewMode === 'detail'">
       <template #toolbar-actions>
         <NButton size="small" @click="gridApi.query()">刷新</NButton>
       </template>
@@ -171,6 +223,18 @@ async function openDetail(row: ChangeLogVO) {
       <template #occurredAt="{ row }">
         <span>{{ formatTime(row.occurredAt) }}</span>
       </template>
+      <template #traceId="{ row }">
+        <NButton
+          v-if="row.traceId"
+          size="tiny"
+          quaternary
+          type="primary"
+          @click="openTrace(row as ChangeLogVO)"
+        >
+          {{ row.traceId }}
+        </NButton>
+        <span v-else>—</span>
+      </template>
       <template #actions="{ row }">
         <NButton
           size="tiny"
@@ -182,6 +246,13 @@ async function openDetail(row: ChangeLogVO) {
         </NButton>
       </template>
     </Grid>
+    <div
+      v-show="viewMode === 'operator'"
+      class="mx-4 mt-3 rounded-md border border-border"
+    >
+      <OperatorView />
+    </div>
     <DetailDrawer />
+    <TraceDrawer />
   </Page>
 </template>

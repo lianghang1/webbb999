@@ -16,4 +16,8 @@ export const changeLogApi = {
   get(id: string) {
     return get<ChangeLogVO>(`/change-log/${id}`);
   },
+  /** 某条记录的全量痕迹（不分页，按时间+id 升序，供演变时间线与快照回溯） */
+  history(params: { tableName: string; recordId: string }) {
+    return get<ChangeLogVO[]>('/change-log/history', params);
+  },
 };
