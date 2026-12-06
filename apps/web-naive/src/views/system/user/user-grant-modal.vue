@@ -81,8 +81,8 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
     loading.value = true;
     try {
       const [tenantPage, rolePage] = await Promise.all([
-        tenantApi.list({ pageNum: 1, pageSize: -1 }),
-        roleApi.list({ pageNum: 1, pageSize: -1 }),
+        tenantApi.list({ pageNo: 1, pageSize: -1 }),
+        roleApi.list({ pageNo: 1, pageSize: -1 }),
       ]);
       tenants.value = tenantPage.list;
       roles.value = rolePage.list as RoleOption[];

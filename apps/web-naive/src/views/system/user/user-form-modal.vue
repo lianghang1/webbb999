@@ -270,7 +270,7 @@ const [Drawer, modalApi] = useVbenDrawer<ModalData>({
     // 加载部门树与角色选项
     const [deptTree, roles] = await Promise.all([
       deptApi.tree(),
-      roleApi.list({ pageNum: 1, pageSize: -1 }),
+      roleApi.list({ pageNo: 1, pageSize: -1 }),
     ]);
     deptOptions.value = toTreeOptions(deptTree);
     roleOptions.value = roles.list.map((r) => ({
@@ -278,7 +278,7 @@ const [Drawer, modalApi] = useVbenDrawer<ModalData>({
       value: String(r.id),
     }));
     if (isPlatformAdmin.value) {
-      const tenantPage = await tenantApi.list({ pageNum: 1, pageSize: -1 });
+      const tenantPage = await tenantApi.list({ pageNo: 1, pageSize: -1 });
       tenantOptions.value = tenantPage.list.map((t) => ({
         label: t.tenantName,
         value: String(t.id),

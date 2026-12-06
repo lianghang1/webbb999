@@ -3,7 +3,7 @@
 /** 后端统一分页结果（PageResult） */
 export interface PageResult<T> {
   list: T[];
-  pageNum: number;
+  pageNo: number;
   pageSize: number;
   total: number;
 }

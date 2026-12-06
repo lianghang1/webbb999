@@ -23,7 +23,7 @@ function get<T>(url: string, params?: Record<string, any>) {
 /** 泛型 CRUD 工厂：对齐 BaseCrudController 的 list/get/save/delete 契约 */
 function crudApi<T extends { id: Id }>(base: string) {
   return {
-    /** 分页列表：参数用 X 前缀过滤（EQ_status=1）或 pageNum/pageSize */
+    /** 分页列表：参数用后缀过滤（status_eq=1）或 pageNo/pageSize */
     list(params?: Record<string, any>) {
       return get<PageResult<T>>(`${base}/list`, params);
     },

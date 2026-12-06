@@ -98,14 +98,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
           };
           if (form?.originalFilename) {
-            params.CN_originalFilename = form.originalFilename;
+            params.originalFilename_ct = form.originalFilename;
           }
           if (form?.fileType) {
-            params.EQ_fileType = form.fileType;
+            params.fileType_eq = form.fileType;
           }
           const result = await fileApi.list(params);
           return { items: result.list, total: result.total };

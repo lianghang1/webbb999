@@ -13,10 +13,10 @@ export const jobApi = {
     return get<JobVO[]>('/job/list');
   },
   /** 近期执行日志（1 基分页） */
-  runLog(jobKey: string, pageNum = 1, pageSize = 20) {
+  runLog(jobKey: string, pageNo = 1, pageSize = 20) {
     return get<PageResult<SysJobRunLog>>('/job/run-log', {
       jobKey,
-      pageNum,
+      pageNo,
       pageSize,
     });
   },

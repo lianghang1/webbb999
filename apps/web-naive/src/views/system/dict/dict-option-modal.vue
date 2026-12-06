@@ -54,7 +54,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           }
           const result = await dictApi.option.list({
             dictId: currentDict.value.id,
-            pageNum: 1,
+            pageNo: 1,
             pageSize: -1,
           });
           return { items: result.list, total: result.total };

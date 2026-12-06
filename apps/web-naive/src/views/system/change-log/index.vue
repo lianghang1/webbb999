@@ -131,17 +131,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
             sort: 'occurredAt',
             order: 'desc',
           };
-          if (form?.businessName) params.CN_businessName = form.businessName;
-          if (form?.tableName) params.CN_tableName = form.tableName;
-          if (form?.recordId) params.EQ_recordId = form.recordId;
-          if (form?.operateType) params.EQ_operateType = form.operateType;
-          if (form?.operator) params.EQ_operator = form.operator;
-          if (form?.traceId) params.EQ_traceId = form.traceId;
+          if (form?.businessName) params.businessName_ct = form.businessName;
+          if (form?.tableName) params.tableName_ct = form.tableName;
+          if (form?.recordId) params.recordId_eq = form.recordId;
+          if (form?.operateType) params.operateType_eq = form.operateType;
+          if (form?.operator) params.operator_eq = form.operator;
+          if (form?.traceId) params.traceId_eq = form.traceId;
           const result = await changeLogApi.list(params);
           return { items: result.list, total: result.total };
         },
@@ -165,8 +165,8 @@ async function openTrace(row: ChangeLogVO) {
     return;
   }
   const result = await changeLogApi.list({
-    EQ_traceId: row.traceId,
-    pageNum: 1,
+    traceId_eq: row.traceId,
+    pageNo: 1,
     pageSize: 200,
   });
   traceDrawerApi.setData({ traceId: row.traceId, records: result.list });

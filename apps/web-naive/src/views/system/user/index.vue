@@ -129,13 +129,13 @@ const roleOptions = ref<{ label: string; value: string }[]>([]);
 const tenantOptions = ref<{ label: string; value: string }[]>([]);
 
 async function loadOptions() {
-  const rolePage = await roleApi.list({ pageNum: 1, pageSize: -1 });
+  const rolePage = await roleApi.list({ pageNo: 1, pageSize: -1 });
   roleOptions.value = rolePage.list.map((r) => ({
     label: r.roleName,
     value: String(r.id),
   }));
   if (isPlatformAdmin.value) {
-    const tenantPage = await tenantApi.list({ pageNum: 1, pageSize: -1 });
+    const tenantPage = await tenantApi.list({ pageNo: 1, pageSize: -1 });
     tenantOptions.value = tenantPage.list.map((t) => ({
       label: t.tenantName,
       value: String(t.id),
@@ -272,38 +272,38 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
             sort: 'createTime',
             order: 'desc',
           };
           if (form?.username) {
-            params.CN_username = form.username;
+            params.username_ct = form.username;
           }
           if (form?.nickname) {
-            params.CN_nickname = form.nickname;
+            params.nickname_ct = form.nickname;
           }
           if (form?.mobile) {
-            params.CN_mobile = form.mobile;
+            params.mobile_ct = form.mobile;
           }
           if (form?.status !== undefined) {
-            params.EQ_status = form.status;
+            params.status_eq = form.status;
           }
           if (form?.roleId) {
             // roleIds 为 ,1,5, 格式，前后补逗号做精确包含匹配
-            params.CN_roleIds = `,${form.roleId},`;
+            params.roleIds_ct = `,${form.roleId},`;
           }
           if (form?.tenantId) {
-            params.EQ_tenantId = form.tenantId;
+            params.tenantId_eq = form.tenantId;
           }
           if (selectedDeptId.value) {
             if (includeChildren.value) {
-              params.IN_deptId = collectKeys(
+              params.deptId_il = collectKeys(
                 deptTreeRaw.value,
                 selectedDeptId.value,
               ).join(',');
             } else {
-              params.EQ_deptId = selectedDeptId.value;
+              params.deptId_eq = selectedDeptId.value;
             }
           }
           const result = await userApi.list(params);

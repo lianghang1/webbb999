@@ -44,9 +44,9 @@ watch(
     }
     try {
       const result = await messageTemplateApi.list({
-        pageNum: 1,
+        pageNo: 1,
         pageSize: 200,
-        EQ_status: 1,
+        status_eq: 1,
       });
       templates.value = result.list.map((t) => ({
         label: t.templateName || t.templateCode,

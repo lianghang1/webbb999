@@ -8,7 +8,7 @@ function get<T>(url: string, params?: Record<string, any>) {
 
 /** 数据变更痕迹查询 */
 export const changeLogApi = {
-  /** 分页列表（通路②协议：EQ_/CN_/GE_/LE_ + sort/order + pageNum/pageSize） */
+  /** 分页列表（后缀过滤 _eq/_ct/_ge/_le + sort/order + pageNo/pageSize） */
   list(params?: Record<string, any>) {
     return get<PageResult<ChangeLogVO>>('/change-log/list', params);
   },

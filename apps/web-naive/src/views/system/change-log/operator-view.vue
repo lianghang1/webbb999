@@ -30,15 +30,15 @@ function formatTime(t?: string) {
 async function load() {
   loading.value = true;
   try {
-    // 复用现有 EQ_operator 过滤；pageSize 取上限，尽量覆盖该操作人的痕迹
+    // 复用现有 operator_eq 过滤；pageSize 取上限，尽量覆盖该操作人的痕迹
     const params: Record<string, any> = {
-      pageNum: 1,
+      pageNo: 1,
       pageSize: 200,
       sort: 'occurredAt',
       order: 'desc',
     };
     if (keyword.value.trim()) {
-      params.EQ_operator = keyword.value.trim();
+      params.operator_eq = keyword.value.trim();
     }
     const result = await changeLogApi.list(params);
     stats.value = aggregate(result.list ?? []);
@@ -106,8 +106,8 @@ const grandTotal = computed(() => {
         @keyup.enter="load"
       />
       <NButton size="small" type="primary" :loading="loading" @click="load">
-统计
-</NButton>
+        统计
+      </NButton>
       <span v-if="loaded" class="text-sm text-muted-foreground">
         共 {{ stats.length }} 人 / {{ grandTotal }} 条变更
       </span>

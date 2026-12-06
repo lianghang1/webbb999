@@ -240,7 +240,7 @@ const [Drawer, modalApi] = useVbenDrawer<ModalData>({
 
     // 平台超管加载租户下拉
     if (isPlatformAdmin.value) {
-      const page = await tenantApi.list({ pageNum: 1, pageSize: -1 });
+      const page = await tenantApi.list({ pageNo: 1, pageSize: -1 });
       tenantOptions.value = page.list.map((t) => ({
         label: t.tenantName,
         value: String(t.id),

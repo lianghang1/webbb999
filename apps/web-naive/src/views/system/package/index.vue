@@ -89,14 +89,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
             sort: 'createTime',
             order: 'desc',
           };
-          if (form?.packageName) params.CN_packageName = form.packageName;
-          if (form?.packageCode) params.CN_packageCode = form.packageCode;
-          if (form?.status !== undefined) params.EQ_status = form.status;
+          if (form?.packageName) params.packageName_ct = form.packageName;
+          if (form?.packageCode) params.packageCode_ct = form.packageCode;
+          if (form?.status !== undefined) params.status_eq = form.status;
           const result = await packageApi.listByPlan(params);
           return { items: result.list, total: result.total };
         },

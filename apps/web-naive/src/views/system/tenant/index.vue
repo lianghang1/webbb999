@@ -23,7 +23,7 @@ const packageMap = ref<Record<string, string>>({});
 onMounted(async () => {
   const [pid, packages] = await Promise.all([
     tenantApi.platformTenantId(),
-    packageApi.list({ pageNum: 1, pageSize: -1 }),
+    packageApi.list({ pageNo: 1, pageSize: -1 }),
   ]);
   platformTenantId.value = pid;
   packageMap.value = Object.fromEntries(
@@ -113,14 +113,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
             sort: 'createTime',
             order: 'desc',
           };
-          if (form?.tenantName) params.CN_tenantName = form.tenantName;
-          if (form?.tenantCode) params.CN_tenantCode = form.tenantCode;
-          if (form?.status !== undefined) params.EQ_status = form.status;
+          if (form?.tenantName) params.tenantName_ct = form.tenantName;
+          if (form?.tenantCode) params.tenantCode_ct = form.tenantCode;
+          if (form?.status !== undefined) params.status_eq = form.status;
           const result = await tenantApi.list(params);
           return { items: result.list, total: result.total };
         },

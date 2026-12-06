@@ -40,7 +40,7 @@ async function loadTenants() {
   if (!isPlatformAdmin.value) {
     return;
   }
-  const page = await tenantApi.list({ pageNum: 1, pageSize: -1 });
+  const page = await tenantApi.list({ pageNo: 1, pageSize: -1 });
   tenantOptions.value = page.list.map((t) => ({
     label: t.tenantName,
     value: String(t.id),
@@ -168,25 +168,25 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
             sort: 'createTime',
             order: 'desc',
           };
           if (form?.roleName) {
-            params.CN_roleName = form.roleName;
+            params.roleName_ct = form.roleName;
           }
           if (form?.roleCode) {
-            params.CN_roleCode = form.roleCode;
+            params.roleCode_ct = form.roleCode;
           }
           if (form?.dataScope) {
-            params.EQ_dataScope = form.dataScope;
+            params.dataScope_eq = form.dataScope;
           }
           if (form?.status !== undefined) {
-            params.EQ_status = form.status;
+            params.status_eq = form.status;
           }
           if (form?.tenantId) {
-            params.EQ_tenantId = form.tenantId;
+            params.tenantId_eq = form.tenantId;
           }
           const result = await roleApi.listByPlan(params);
           return { items: result.list, total: result.total };

@@ -77,17 +77,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
           };
           if (form?.dictCode) {
-            params.CN_dictCode = form.dictCode;
+            params.dictCode_ct = form.dictCode;
           }
           if (form?.dictName) {
-            params.CN_dictName = form.dictName;
+            params.dictName_ct = form.dictName;
           }
           if (form?.status !== undefined) {
-            params.EQ_status = form.status;
+            params.status_eq = form.status;
           }
           const result = await dictApi.list(params);
           return { items: result.list, total: result.total };

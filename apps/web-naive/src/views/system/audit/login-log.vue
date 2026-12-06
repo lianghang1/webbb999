@@ -62,13 +62,13 @@ const [Grid] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
             sort: 'loginTime',
             order: 'desc',
           };
-          if (form?.username) params.CN_username = form.username;
-          if (form?.success !== undefined) params.EQ_success = form.success;
+          if (form?.username) params.username_ct = form.username;
+          if (form?.success !== undefined) params.success_eq = form.success;
           const result = await auditApi.loginLogs(params);
           return { items: result.list, total: result.total };
         },

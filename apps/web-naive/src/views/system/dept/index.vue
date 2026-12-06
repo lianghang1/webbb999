@@ -25,12 +25,12 @@ const tenantMap = ref<Record<string, string>>({});
 const userMap = ref<Record<string, string>>({});
 
 onMounted(async () => {
-  const users = await userApi.list({ pageNum: 1, pageSize: -1 });
+  const users = await userApi.list({ pageNo: 1, pageSize: -1 });
   userMap.value = Object.fromEntries(
     users.list.map((u) => [String(u.id), u.nickname || u.username]),
   );
   if (isPlatformAdmin.value) {
-    const tenants = await tenantApi.list({ pageNum: 1, pageSize: -1 });
+    const tenants = await tenantApi.list({ pageNo: 1, pageSize: -1 });
     tenantMap.value = Object.fromEntries(
       tenants.list.map((t) => [String(t.id), t.tenantName]),
     );

@@ -217,7 +217,7 @@ const [Drawer, modalApi] = useVbenDrawer<ModalData>({
     editing.value = isEdit;
     modalApi.setState({ title: isEdit ? '编辑租户' : '新增租户' });
 
-    const page = await packageApi.list({ pageNum: 1, pageSize: -1 });
+    const page = await packageApi.list({ pageNo: 1, pageSize: -1 });
     packageOptions.value = page.list.map((p) => ({
       label: p.packageName,
       value: String(p.id),

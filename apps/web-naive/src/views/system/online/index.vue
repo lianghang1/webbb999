@@ -97,7 +97,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
             const [sessions, tenants] = await Promise.all([
               onlineAllApi(),
               tenantApi
-                .list({ pageNum: 1, pageSize: -1 })
+                .list({ pageNo: 1, pageSize: -1 })
                 .catch(() => ({ list: [] })),
             ]);
             tenantNames.value = Object.fromEntries(

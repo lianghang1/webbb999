@@ -118,10 +118,10 @@ async function loadData() {
   try {
     // 并行拉取各模块总数（pageSize=1 只为拿 total）
     const [users, roles, menus, files] = await Promise.all([
-      userApi.list({ pageNum: 1, pageSize: 1 }),
-      roleApi.list({ pageNum: 1, pageSize: 1 }),
-      menuApi.list({ pageNum: 1, pageSize: 1 }),
-      fileApi.list({ pageNum: 1, pageSize: 1 }),
+      userApi.list({ pageNo: 1, pageSize: 1 }),
+      roleApi.list({ pageNo: 1, pageSize: 1 }),
+      menuApi.list({ pageNo: 1, pageSize: 1 }),
+      fileApi.list({ pageNo: 1, pageSize: 1 }),
     ]);
     const items = [
       {
@@ -154,7 +154,7 @@ async function loadData() {
       },
     ];
     if (isPlatformAdmin.value) {
-      const tenants = await tenantApi.list({ pageNum: 1, pageSize: 1 });
+      const tenants = await tenantApi.list({ pageNo: 1, pageSize: 1 });
       items.push({
         label: '租户数',
         value: tenants.total,
@@ -166,7 +166,7 @@ async function loadData() {
     stats.value = items;
 
     // 最近 5 条登录记录
-    const logs = await auditApi.loginLogs({ pageNum: 1, pageSize: 5 });
+    const logs = await auditApi.loginLogs({ pageNo: 1, pageSize: 5 });
     recentLogins.value = logs.list.map((l) => ({
       username: l.username || '—',
       success: !!l.success,

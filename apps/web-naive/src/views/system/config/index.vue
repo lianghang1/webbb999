@@ -116,20 +116,20 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ajax: {
         query: async ({ form, page }: GridQueryParams) => {
           const params: Record<string, unknown> = {
-            pageNum: page.currentPage,
+            pageNo: page.currentPage,
             pageSize: page.pageSize,
           };
           if (form?.configKey) {
-            params.CN_configKey = form.configKey;
+            params.configKey_ct = form.configKey;
           }
           if (form?.configGroup) {
-            params.EQ_configGroup = form.configGroup;
+            params.configGroup_eq = form.configGroup;
           }
           if (form?.valueType) {
-            params.EQ_valueType = form.valueType;
+            params.valueType_eq = form.valueType;
           }
           if (form?.needEncrypt !== undefined) {
-            params.EQ_needEncrypt = form.needEncrypt;
+            params.needEncrypt_eq = form.needEncrypt;
           }
           const result = await configApi.list(params);
           return { items: result.list, total: result.total };
