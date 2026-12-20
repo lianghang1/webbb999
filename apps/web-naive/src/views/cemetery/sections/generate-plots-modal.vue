@@ -12,7 +12,13 @@ import { computed, ref, watch } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { NInputNumber, NRadioButton, NRadioGroup, NSelect } from 'naive-ui';
+import {
+  NCheckbox,
+  NInputNumber,
+  NRadioButton,
+  NRadioGroup,
+  NSelect,
+} from 'naive-ui';
 
 import { message } from '#/adapter/naive';
 import { generatePlotsApi, getPlotTypeListApi } from '#/api';
@@ -20,6 +26,8 @@ import { useCemeteryStore } from '#/store';
 
 import {
   DEFAULT_PLOT_NUMBER_RULE,
+  DEFAULT_PLOT_NUMBER_SEP,
+  formatPlotNo,
   formatSkippedNos,
   layoutPlotNumbers,
   listSkippedNos,
@@ -27,7 +35,8 @@ import {
 import NumberChips from './number-chips.vue';
 
 /**
- * 规划格位：左侧选排列方式与调号规则，右侧实时预览每个格位的「排-号」。
+ * 规划格位：左侧选排列方式、编号与调号规则，右侧实时预览每个格位的完整编号。
+ * 编号 = 前编号（第几排）+ 分隔符 + 后编号（第几位），如 1-1、1-2。
  * 预览与提交共用同一个编号引擎，生成结果与预览完全一致。
  */
 defineOptions({ name: 'GeneratePlotsModal' });
@@ -39,6 +48,8 @@ interface ModalData {
 
 type GridPos = Record<string, string>;
 interface GridLabel {
+  /** 是否第 1 排（前编号等于起始号的那一排） */
+  first: boolean;
   key: string;
   pos: GridPos;
   rowNo: number;
@@ -47,7 +58,11 @@ interface GridLabel {
 interface GridCell {
   cell?: NumberedPlotCell;
   key: string;
+  /** 完整编号超过 5 个字符（如连续编到上千）时收小字号 */
+  long: boolean;
   pos: GridPos;
+  /** 完整编号 */
+  text: string;
   type: 'cell';
 }
 type GridItem = GridCell | GridLabel;
@@ -65,6 +80,13 @@ const START_OPTIONS: Array<{ label: string; value: PlotNumberStart }> = [
   { label: '左下', value: 'bl' },
   { label: '右下', value: 'br' },
 ];
+/** 编号分隔符的常用选项；'' = 不分隔 */
+const SEP_OPTIONS: Array<{ label: string; value: string }> = [
+  { label: '-', value: '-' },
+  { label: '·', value: '·' },
+  { label: '.', value: '.' },
+  { label: '无', value: '' },
+];
 const CRYPT_OPTIONS = [
   { label: '单穴', value: 1 },
   { label: '双穴（合葬）', value: 2 },
@@ -81,7 +103,10 @@ const orient = ref<PlotOrient>('h');
 const snake = ref(false);
 const continuous = ref(false);
 const start = ref<PlotNumberStart>('tl');
+const sep = ref(DEFAULT_PLOT_NUMBER_SEP);
+const startRowNo = ref<null | number>(1);
 const startNo = ref<null | number>(1);
+const skipRows = ref(false);
 const skipDigits = ref<number[]>([4]);
 const skipNumbers = ref<number[]>([]);
 const typeId = ref<null | string>(null);
@@ -101,7 +126,10 @@ function resetForm() {
   snake.value = false;
   continuous.value = false;
   start.value = 'tl';
+  sep.value = DEFAULT_PLOT_NUMBER_SEP;
+  startRowNo.value = 1;
   startNo.value = 1;
+  skipRows.value = false;
   skipDigits.value = [...(DEFAULT_PLOT_NUMBER_RULE.skipDigits ?? [])];
   skipNumbers.value = [];
   typeId.value = null;
@@ -117,9 +145,11 @@ const numberRule = computed<PlotNumberRule>(() => ({
   orient: orient.value,
   skipDigits: skipDigits.value,
   skipNumbers: skipNumbers.value,
+  skipRows: skipRows.value,
   snake: snake.value,
   start: start.value,
   startNo: startNo.value ?? 1,
+  startRowNo: startRowNo.value ?? 1,
 }));
 
 /**
@@ -139,18 +169,37 @@ const numbering = computed(() =>
 
 const totalCount = computed(() => numbering.value.cells.length);
 
-/** 本次规划会跳过的号（按区间压缩展示） */
+/** 调号会跳过的号（按区间压缩展示）；「前编号也跳号」时合并成一个去重列表，免得撑破一行 */
 const skipSummary = computed(() => {
   const rule = numberRule.value;
   const nos = listSkippedNos(rule, rule.startNo, numbering.value.lastNo);
+  if (skipRows.value) {
+    nos.push(
+      ...listSkippedNos(rule, rule.startRowNo, numbering.value.lastRowNo),
+    );
+  }
   return nos.length === 0 ? '无' : formatSkippedNos(nos, 6);
+});
+
+/** 编号示例：第 1 排的前两格 */
+const noSample = computed(() =>
+  numbering.value.cells
+    .slice(0, 2)
+    .map((cell) => formatPlotNo(cell.rowNo, cell.colNo, sep.value))
+    .join('、'),
+);
+
+/** 末号 = 编号顺序上最后一个格位的完整编号 */
+const lastNoText = computed(() => {
+  const last = numbering.value.cells.at(-1);
+  return last ? formatPlotNo(last.rowNo, last.colNo, sep.value) : '';
 });
 
 /** 当前排列方式的一句话解释（只解释最容易误解的「编号范围」） */
 const arrangeHint = computed(() =>
   continuous.value
-    ? '全区连续：后排接着前排的号继续编'
-    : '每排重编：每排都从起始号开始',
+    ? '全区连续：后排接着前排的后编号继续编'
+    : '每排重编：每排的后编号都从起始号开始',
 );
 
 /** 自某个方向起取 count 条物理线（1 起），返回升序索引 */
@@ -186,68 +235,83 @@ const grid = computed(() => {
   const cellAt = (row: number, col: number) =>
     numbering.value.cells.find((c) => c.row === row && c.col === col);
 
+  const firstRowNo = numberRule.value.startRowNo;
   const items: GridItem[] = [];
   const addCells = (rowOffset: number, colOffset: number) => {
     for (const [ri, row] of rowIdx.entries()) {
       for (const [ci, col] of colIdx.entries()) {
+        const cell = cellAt(row, col);
+        const text = cell
+          ? formatPlotNo(cell.rowNo, cell.colNo, sep.value)
+          : '';
         items.push({
-          cell: cellAt(row, col),
+          cell,
           key: `c-${row}-${col}`,
+          long: text.length > 5,
           pos: {
             gridColumn: `${ci + colOffset}`,
             gridRow: `${ri + rowOffset}`,
           },
+          text,
           type: 'cell',
         });
       }
     }
   };
+  /** 排标签：取该排起始号一侧第一格的前编号 */
+  const labelItem = (
+    line: number,
+    first: NumberedPlotCell | undefined,
+    pos: GridPos,
+  ): GridLabel => ({
+    first: first?.rowNo === firstRowNo,
+    key: `l-${line}`,
+    pos,
+    rowNo: first?.rowNo ?? firstRowNo,
+    type: 'label',
+  });
   if (horizontal) {
     // 排标签固定在第 1 排起始号所在的一侧
     if (leftStart) {
       for (const [ri, row] of rowIdx.entries()) {
-        const first = cellAt(row, posFirst);
-        items.push({
-          key: `l-${row}`,
-          pos: { gridColumn: '1', gridRow: `${ri + 1}` },
-          rowNo: first?.rowNo ?? ri + 1,
-          type: 'label',
-        });
+        items.push(
+          labelItem(row, cellAt(row, posFirst), {
+            gridColumn: '1',
+            gridRow: `${ri + 1}`,
+          }),
+        );
       }
       addCells(1, 2);
     } else {
       addCells(1, 1);
       for (const [ri, row] of rowIdx.entries()) {
-        const first = cellAt(row, posFirst);
-        items.push({
-          key: `l-${row}`,
-          pos: { gridColumn: `${colIdx.length + 1}`, gridRow: `${ri + 1}` },
-          rowNo: first?.rowNo ?? ri + 1,
-          type: 'label',
-        });
+        items.push(
+          labelItem(row, cellAt(row, posFirst), {
+            gridColumn: `${colIdx.length + 1}`,
+            gridRow: `${ri + 1}`,
+          }),
+        );
       }
     }
   } else if (topStart) {
     for (const [ci, col] of colIdx.entries()) {
-      const first = cellAt(posFirst, col);
-      items.push({
-        key: `l-${col}`,
-        pos: { gridColumn: `${ci + 1}`, gridRow: '1' },
-        rowNo: first?.rowNo ?? ci + 1,
-        type: 'label',
-      });
+      items.push(
+        labelItem(col, cellAt(posFirst, col), {
+          gridColumn: `${ci + 1}`,
+          gridRow: '1',
+        }),
+      );
     }
     addCells(2, 1);
   } else {
     addCells(1, 1);
     for (const [ci, col] of colIdx.entries()) {
-      const first = cellAt(posFirst, col);
-      items.push({
-        key: `l-${col}`,
-        pos: { gridColumn: `${ci + 1}`, gridRow: `${rowIdx.length + 1}` },
-        rowNo: first?.rowNo ?? ci + 1,
-        type: 'label',
-      });
+      items.push(
+        labelItem(col, cellAt(posFirst, col), {
+          gridColumn: `${ci + 1}`,
+          gridRow: `${rowIdx.length + 1}`,
+        }),
+      );
     }
   }
 
@@ -317,6 +381,7 @@ async function submit() {
       cells: numbering.value.cells,
       cols: physicalCols.value,
       cryptCount: cryptCount.value,
+      numberSep: sep.value,
       orient: orient.value,
       parkId: store.currentParkId,
       price: price.value ?? undefined,
@@ -337,7 +402,7 @@ async function submit() {
     <div class="gp">
       <div class="gp-params">
         <section class="gp-group">
-          <div class="gp-title">规模</div>
+          <div class="gp-title">排列</div>
           <div class="gp-row2">
             <div class="gp-inline">
               <span>排数</span>
@@ -360,10 +425,6 @@ async function submit() {
               />
             </div>
           </div>
-        </section>
-
-        <section class="gp-group">
-          <div class="gp-title">排列方式</div>
           <div class="gp-row2">
             <div class="gp-field">
               <span>排的方向</span>
@@ -390,11 +451,11 @@ async function submit() {
             </div>
             <div class="gp-field">
               <span>起始角</span>
-              <div class="gp-start-grid">
+              <div class="gp-seg">
                 <button
                   v-for="opt in START_OPTIONS"
                   :key="opt.value"
-                  class="gp-start-btn"
+                  class="gp-seg-btn"
                   :class="{ active: start === opt.value }"
                   title="第 1 排第 1 号所在的位置"
                   type="button"
@@ -408,11 +469,41 @@ async function submit() {
           <p class="gp-hint">{{ arrangeHint }}</p>
         </section>
 
+        <!-- 编号 = 前编号（第几排）+ 分隔符 + 后编号（第几位），三个控件按编号顺序排 -->
         <section class="gp-group">
-          <div class="gp-title">调号</div>
-          <div class="gp-row2">
-            <div class="gp-inline">
-              <span>起始号</span>
+          <div class="gp-title">编号</div>
+          <div class="gp-row3">
+            <div class="gp-field">
+              <span>前编号起始</span>
+              <NInputNumber
+                v-model:value="startRowNo"
+                :min="1"
+                :precision="0"
+                size="small"
+              />
+            </div>
+            <div class="gp-field">
+              <span>分隔符</span>
+              <div class="gp-seg">
+                <button
+                  v-for="opt in SEP_OPTIONS"
+                  :key="opt.label"
+                  class="gp-seg-btn"
+                  :class="{ active: sep === opt.value }"
+                  :title="
+                    opt.value === ''
+                      ? '前后编号直接相连'
+                      : `编号形如 1${opt.value}1`
+                  "
+                  type="button"
+                  @click="sep = opt.value"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
+            <div class="gp-field">
+              <span>后编号起始</span>
               <NInputNumber
                 v-model:value="startNo"
                 :min="1"
@@ -420,11 +511,14 @@ async function submit() {
                 size="small"
               />
             </div>
-            <div class="gp-field gp-field--total">
-              <span>将跳过</span>
-              <b>{{ skipSummary }}</b>
-            </div>
           </div>
+          <p class="gp-hint">
+            前编号 = 第几排，后编号 = 第几位，如 {{ noSample }}
+          </p>
+        </section>
+
+        <section class="gp-group">
+          <div class="gp-title">调号</div>
           <div class="gp-row2">
             <div class="gp-field">
               <span>跳过含…的号</span>
@@ -438,7 +532,14 @@ async function submit() {
               />
             </div>
           </div>
-          <p class="gp-hint">跳过的号不占格位，编号顺延到下一个可用号。</p>
+          <div class="gp-skip-line">
+            <NCheckbox v-model:checked="skipRows" size="small">
+              前编号也跳号
+            </NCheckbox>
+            <span class="gp-skip-sum">
+              将跳过 <b>{{ skipSummary }}</b>
+            </span>
+          </div>
         </section>
       </div>
 
@@ -449,7 +550,7 @@ async function submit() {
             共 <b>{{ totalCount }}</b> 位 · {{ numbering.groupCount }} 排 ×
             {{ numbering.groupLen }} 位 · 跳过
             <b>{{ numbering.skippedCount }}</b> 个号 · 末号
-            <b>{{ numbering.lastNo }}</b>
+            <b>{{ lastNoText }}</b>
           </span>
           <span v-if="grid.truncated" class="gp-note">
             仅预览靠起始角一侧的 {{ grid.lines.length }} 排 ×
@@ -457,7 +558,7 @@ async function submit() {
           </span>
           <span class="gp-note">
             <span class="gp-skip-demo">跳 4</span>
-            表示该位置之前跳过了 4 号
+            表示该位置之前跳过了 4 号；跳过的号不占格位，编号顺延
           </span>
         </div>
         <div
@@ -469,16 +570,21 @@ async function submit() {
               <div
                 v-if="item.type === 'label'"
                 class="gp-rowtag"
-                :class="{ 'gp-rowtag--first': item.rowNo === 1 }"
+                :class="{ 'gp-rowtag--first': item.first }"
                 :style="item.pos"
               >
                 {{ item.rowNo }}排
               </div>
-              <div v-else class="gp-cell" :style="item.pos">
+              <div
+                v-else
+                class="gp-cell"
+                :class="{ 'gp-cell--long': item.long }"
+                :style="item.pos"
+              >
                 <span v-if="item.cell?.skippedBefore.length" class="gp-skip">
                   跳 {{ formatSkippedNos(item.cell.skippedBefore, 2) }}
                 </span>
-                <b>{{ item.cell?.colNo }}</b>
+                <b>{{ item.text }}</b>
               </div>
             </template>
           </div>
@@ -555,7 +661,7 @@ async function submit() {
 .gp-params {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   padding-right: 18px;
   border-right: 1px dashed rgb(0 0 0 / 10%);
 }
@@ -563,7 +669,7 @@ async function submit() {
 .gp-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .gp-title {
@@ -580,6 +686,13 @@ async function submit() {
   gap: 10px;
 }
 
+/* 编号一行三格：前编号 | 分隔符 | 后编号，按编号本身的顺序排 */
+.gp-row3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .gp-field {
   display: flex;
   flex-direction: column;
@@ -587,15 +700,6 @@ async function submit() {
   min-width: 0;
   font-size: 12px;
   color: #868e96;
-}
-
-.gp-field--total b {
-  display: flex;
-  align-items: center;
-  min-height: 30px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #e8590c;
 }
 
 .gp-inline {
@@ -628,17 +732,18 @@ async function submit() {
   border-radius: 10px;
 }
 
-.gp-start-grid {
+.gp-seg {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 3px;
 }
 
-.gp-start-btn {
+.gp-seg-btn {
   height: 28px;
   padding: 0;
-  font-size: 11px;
-  color: #495057;
+  font-size: 12px;
+  font-weight: 600;
+  color: #343a40;
   cursor: pointer;
   background: #f1f3f5;
   border: 1px solid transparent;
@@ -646,11 +751,11 @@ async function submit() {
   transition: all 0.15s ease;
 }
 
-.gp-start-btn:hover {
+.gp-seg-btn:hover {
   background: #e9ecef;
 }
 
-.gp-start-btn.active {
+.gp-seg-btn.active {
   font-weight: 700;
   color: #1971c2;
   background: rgb(25 113 194 / 12%);
@@ -668,6 +773,22 @@ async function submit() {
   font-size: 11px;
   line-height: 1.6;
   color: #adb5bd;
+}
+
+/* 调号说明行：开关 + 将跳过的号，放不下时自动换行 */
+.gp-skip-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: center;
+  min-height: 22px;
+  font-size: 12px;
+  color: #868e96;
+}
+
+.gp-skip-sum b {
+  font-weight: 600;
+  color: #e8590c;
 }
 
 .gp-preview {
@@ -749,6 +870,11 @@ async function submit() {
   color: #14532d;
 }
 
+/* 完整编号较长（如 1-1234）时收小，保证不出格 */
+.gp-cell--long b {
+  font-size: 11px;
+}
+
 .gp-skip {
   padding: 0 4px;
   font-size: 9px;
@@ -776,6 +902,10 @@ async function submit() {
 .gp-preview-body--dense .gp-cell b {
   font-size: 12px;
   line-height: 13px;
+}
+
+.gp-preview-body--dense .gp-cell--long b {
+  font-size: 10px;
 }
 
 .gp-preview-body--dense .gp-skip {

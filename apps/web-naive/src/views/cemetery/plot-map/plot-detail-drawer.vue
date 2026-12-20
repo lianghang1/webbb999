@@ -17,7 +17,7 @@ import {
   updatePlotBuildStatusApi,
 } from '#/api';
 
-import { plotNo, plotRowNo } from '../shared/plot-numbering';
+import { plotNo, plotNumber, plotRowNo } from '../shared/plot-numbering';
 import { plotDrawerState } from './plot-drawer-state';
 import { cellColor } from './plot-status';
 
@@ -249,8 +249,8 @@ async function actRelease() {
               </span>
             </div>
             <div class="head-sub">
-              第 {{ plotRowNo(plot) }} 排 / 第 {{ plotNo(plot) }} 号 ·
-              {{ plotTypeName || '未指定墓型' }} ·
+              编号 {{ plotNumber(plot) }}（第 {{ plotRowNo(plot) }} 排 / 第
+              {{ plotNo(plot) }} 号）· {{ plotTypeName || '未指定墓型' }} ·
               {{ cryptCountLabel(plot.cryptCount) }}
             </div>
             <div v-if="plot.price" class="head-price">

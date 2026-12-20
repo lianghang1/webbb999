@@ -51,6 +51,8 @@ export interface MockSection {
   sort: number;
   /** 排的方向：h 横向排（默认）/ v 竖向排 */
   orient?: 'h' | 'v';
+  /** 编号分隔符：前编号与后编号之间，'' = 不分隔；缺省 '-' */
+  numberSep?: string;
   remark?: string;
   createTime: string;
 }
@@ -69,9 +71,11 @@ export interface MockPlot {
   sectionId: string;
   row: number;
   col: number;
-  /** 业务编号「排号」「号」，由编号引擎生成；旧数据缺省回退到 row/col */
+  /** 前编号「排号」、后编号「号」，由编号引擎生成；旧数据缺省回退到 row/col */
   rowNo?: number;
   colNo?: number;
+  /** 完整编号 = 前编号 + 分隔符 + 后编号，如 1-1；旧数据缺省时由前端现算 */
+  no?: string;
   code: string;
   typeId: string;
   /** 穴数：1 单穴 / 2 双穴（合葬）/ 4 多穴（家族墓） */
@@ -778,6 +782,8 @@ export interface GeneratePlotsOptions {
   cells: GeneratedPlotCell[];
   /** 排的方向，写入墓区供平面图标尺/聚焦使用 */
   orient?: 'h' | 'v';
+  /** 编号分隔符，写入墓区；格位的完整编号按它拼出来 */
+  numberSep?: string;
   cryptCount?: number;
   area?: number;
   price?: number;
@@ -791,6 +797,10 @@ export function generatePlots(options: GeneratePlotsOptions) {
   if (options.orient) {
     section.orient = options.orient;
   }
+  const sep = options.numberSep ?? '-';
+  if (options.numberSep !== undefined) {
+    section.numberSep = options.numberSep;
+  }
   const created: MockPlot[] = [];
   for (const cell of options.cells) {
     const code = `${section.code}-${String(cell.rowNo).padStart(2, '0')}-${String(cell.colNo).padStart(2, '0')}`;
@@ -802,6 +812,7 @@ export function generatePlots(options: GeneratePlotsOptions) {
       col: cell.col,
       rowNo: cell.rowNo,
       colNo: cell.colNo,
+      no: `${cell.rowNo}${sep}${cell.colNo}`,
       code,
       typeId: options.typeId,
       cryptCount: options.cryptCount ?? 1,

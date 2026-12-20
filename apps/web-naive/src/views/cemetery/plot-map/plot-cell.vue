@@ -3,7 +3,7 @@ import type { CemeteryPlot } from '#/api/cemetery/types';
 
 import { computed } from 'vue';
 
-import { plotNo, plotRowNo } from '../shared/plot-numbering';
+import { plotNumber } from '../shared/plot-numbering';
 import { cellColor, priceWan } from './plot-status';
 
 /**
@@ -23,10 +23,8 @@ const props = withDefaults(
   { selected: false, viewMode: 'icon' },
 );
 
-/** 瓷片上的「排-号」：业务编号，旧数据没有编号字段时回退到物理坐标 */
-const codeText = computed(
-  () => `${plotRowNo(props.plot)}-${plotNo(props.plot)}`,
-);
+/** 瓷片上的完整编号（前编号 + 分隔符 + 后编号，如 1-1）；旧数据没有 no 时现算 */
+const codeText = computed(() => plotNumber(props.plot));
 
 const cellKey = computed(() => {
   if (props.plot.buildStatus === 'unbuilt') {
@@ -80,9 +78,10 @@ const priceText = computed(() => priceWan(props.plot.price) ?? '未定价');
     }"
     :style="tileStyle"
   >
-    <!-- 未建：虚线空地 -->
+    <!-- 未建：虚线空地，编号照样显示（刚规划完就要能在图上核对编号） -->
     <div v-if="isUnbuilt" class="tile-empty">
       <span>未建</span>
+      <b>{{ codeText }}</b>
     </div>
 
     <!-- 图标模式：几何墓碑 + 编号 -->
@@ -169,9 +168,20 @@ const priceText = computed(() => priceWan(props.plot.price) ?? '未定价');
 }
 
 .tile-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   font-size: 10px;
   color: #adb5bd;
   user-select: none;
+}
+
+.tile-empty b {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: #868e96;
 }
 
 .tile-tomb {

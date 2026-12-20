@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_PLOT_NUMBER_RULE,
+  formatPlotNo,
   formatSkippedNos,
   isSkippedNo,
   layoutPlotNumbers,
   listSkippedNos,
+  parsePlotNo,
   plotNo,
+  plotNumber,
   plotRowNo,
+  sectionNumberSep,
   sectionOrient,
 } from '../plot-numbering';
 
@@ -105,13 +109,39 @@ describe('layoutPlotNumbers', () => {
       orient: 'h',
       skipDigits: [],
       skipNumbers: [3, 7],
+      skipRows: false,
       snake: false,
       start: 'tl',
       startNo: 1,
+      startRowNo: 1,
     });
     expect(r.cells.map((c) => c.colNo)).toEqual([1, 2, 4, 5]);
     // 3 号在第 1 排末尾之后被跳过，记在第 2 排第 1 格上
     expect(r.cells[2]?.skippedBefore).toEqual([3]);
+  });
+
+  it('前编号起始：排号从前编号起始号往后递增', () => {
+    const r = layoutPlotNumbers(3, 2, rule({ startRowNo: 5 }));
+    expect([...new Set(r.cells.map((c) => c.rowNo))]).toEqual([5, 6, 7]);
+    expect(r.lastRowNo).toBe(7);
+  });
+
+  it('前编号也跳号：排号同样略过被调的号', () => {
+    const r = layoutPlotNumbers(
+      3,
+      2,
+      rule({ skipDigits: [4], skipRows: true, startRowNo: 3 }),
+    );
+    // 排号 3、5、6：4 被跳过
+    expect([...new Set(r.cells.map((c) => c.rowNo))]).toEqual([3, 5, 6]);
+    expect(r.lastRowNo).toBe(6);
+    // 默认不勾选时排号不受调号影响
+    const plain = layoutPlotNumbers(
+      3,
+      2,
+      rule({ skipDigits: [4], startRowNo: 3 }),
+    );
+    expect([...new Set(plain.cells.map((c) => c.rowNo))]).toEqual([3, 4, 5]);
   });
 
   it('规模为 0 时至少生成 1 个格位，不会死循环', () => {
@@ -150,5 +180,34 @@ describe('业务编号回退', () => {
     expect(sectionOrient(undefined)).toBe('h');
     expect(sectionOrient({})).toBe('h');
     expect(sectionOrient({ orient: 'v' })).toBe('v');
+  });
+});
+
+describe('完整编号：前编号 + 分隔符 + 后编号', () => {
+  it('分隔符把前编号和后编号连起来，空串表示不分隔', () => {
+    expect(formatPlotNo(1, 2)).toBe('1-2');
+    expect(formatPlotNo(1, 2, '.')).toBe('1.2');
+    expect(formatPlotNo(1, 2, '')).toBe('12');
+  });
+
+  it('墓区分隔符缺省为 -，空串原样保留', () => {
+    expect(sectionNumberSep(undefined)).toBe('-');
+    expect(sectionNumberSep({})).toBe('-');
+    expect(sectionNumberSep({ numberSep: '' })).toBe('');
+    expect(sectionNumberSep({ numberSep: '.' })).toBe('.');
+  });
+
+  it('格位编号优先用已存的 no，旧数据按排号-号现算', () => {
+    expect(plotNumber({ col: 5, no: '1.5', row: 1 })).toBe('1.5');
+    expect(plotNumber({ col: 5, row: 1 })).toBe('1-5');
+    expect(plotNumber({ col: 5, colNo: 7, row: 1, rowNo: 3 })).toBe('3-7');
+  });
+
+  it('解析编号：纯数字当排号，前后编号之间认任意分隔符', () => {
+    expect(parsePlotNo('12')).toEqual({ rowNo: 12 });
+    expect(parsePlotNo(' 12 - 8 ')).toEqual({ no: 8, rowNo: 12 });
+    expect(parsePlotNo('12.8')).toEqual({ no: 8, rowNo: 12 });
+    expect(parsePlotNo('A-1')).toBeNull();
+    expect(parsePlotNo('')).toBeNull();
   });
 });

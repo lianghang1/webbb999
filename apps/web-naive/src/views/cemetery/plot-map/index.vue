@@ -54,7 +54,14 @@ import BurialCreateModal from '../burials/burial-create-modal.vue';
 import SaleCreateModal from '../sales/sale-create-modal.vue';
 import SalePaymentModal from '../sales/sale-payment-modal.vue';
 import SaleSignModal from '../sales/sale-sign-modal.vue';
-import { plotNo, plotRowNo, sectionOrient } from '../shared/plot-numbering';
+import {
+  parsePlotNo,
+  plotNo,
+  plotNumber,
+  plotRowNo,
+  sectionNumberSep,
+  sectionOrient,
+} from '../shared/plot-numbering';
 import PlotDetailDrawer from './plot-detail-drawer.vue';
 import { plotDrawerState } from './plot-drawer-state';
 import PlotHoverCard from './plot-hover-card.vue';
@@ -477,21 +484,30 @@ const rowNoByCol = computed(() => {
   return map;
 });
 
-/** 最大排号 / 最大号（跳转提示用；调号后号不连续，不能按格数推） */
-const maxRowNo = computed(() => {
+/** 当前墓区的编号分隔符（跳转提示里的编号示例要跟着变） */
+const jumpSep = computed(() => sectionNumberSep(selectedSection.value));
+const jumpTitle = computed(() =>
+  jumpSep.value === ''
+    ? '输入排号回车跳到该排；输入格位编码或申请人姓名可定位到具体格位'
+    : `输入排号回车跳到该排；输入完整编号（如 12${jumpSep.value}8）、格位编码或申请人姓名可定位到具体格位`,
+);
+
+/** 排号 / 号的实际范围（跳转提示用；起始号不一定从 1 起，调号后号也不连续） */
+function rangeOf(pick: (item: CemeteryPlot) => number) {
+  if (plots.value.length === 0) {
+    return '暂无';
+  }
+  let min = Infinity;
   let max = 0;
   for (const item of plots.value) {
-    max = Math.max(max, plotRowNo(item));
+    const value = pick(item);
+    min = Math.min(min, value);
+    max = Math.max(max, value);
   }
-  return max;
-});
-const maxNo = computed(() => {
-  let max = 0;
-  for (const item of plots.value) {
-    max = Math.max(max, plotNo(item));
-  }
-  return max;
-});
+  return `${min}~${max}`;
+}
+const rowNoRange = computed(() => rangeOf(plotRowNo));
+const noRange = computed(() => rangeOf(plotNo));
 
 const filteredKeys = computed(() => {
   const keys = new Set<string>();
@@ -722,21 +738,20 @@ function flashLine(axis: PlotOrient, index: number) {
   }, 2600);
 }
 
-/** 输入按「排号 / 排号-号」解释；调号后号不连续，必须按业务编号查而不是换算坐标 */
+/** 输入按「排号 / 完整编号」解释；调号后号不连续，必须按业务编号查而不是换算坐标 */
 function doJumpRow() {
   const raw = jumpRowInput.value.trim();
   if (!raw) return;
-  // 「12-8」/「12:8」定位到具体格位并闪烁；纯数字跳排
-  const pair = raw.match(/^(\d+)\s*[-:、,]\s*(\d+)$/);
-  if (pair) {
-    const rowNo = Number.parseInt(pair[1] ?? '', 10);
-    const no = Number.parseInt(pair[2] ?? '', 10);
+  const parsed = parsePlotNo(raw);
+  // 「12-8」「12.8」定位到具体格位并闪烁；纯数字跳排
+  if (parsed?.no !== undefined) {
+    const { no, rowNo } = parsed;
     const plot = plots.value.find(
       (p) => plotRowNo(p) === rowNo && plotNo(p) === no,
     );
     if (!plot) {
       message.warning(
-        `当前墓区没有第 ${rowNo} 排 ${no} 号：排号 1~${maxRowNo.value}、号 1~${maxNo.value}（被跳过的号不存在）`,
+        `当前墓区没有编号 ${rowNo}${jumpSep.value}${no} 的格位：排号 ${rowNoRange.value}、号 ${noRange.value}（被跳过的号不存在）`,
       );
       return;
     }
@@ -746,12 +761,12 @@ function doJumpRow() {
     jumpRowInput.value = '';
     return;
   }
-  if (/^\d+$/.test(raw)) {
-    const rowNo = Number.parseInt(raw, 10);
+  if (parsed) {
+    const { rowNo } = parsed;
     const member = plots.value.find((p) => plotRowNo(p) === rowNo);
     if (!member) {
       message.warning(
-        `请输入 1 ~ ${maxRowNo.value} 之间的排号、排-号、格位编码或申请人姓名`,
+        `请输入 ${rowNoRange.value} 之间的排号、完整编号、格位编码或申请人姓名`,
       );
       return;
     }
@@ -1618,7 +1633,7 @@ const searchPool = computed<SearchItem[]>(() => {
   for (const plot of parkPlots.value) {
     items.push({
       value: plot.id,
-      label: `格位 ${plot.code}（${plotRowNo(plot)}排${plotNo(plot)}号）· ${cellColor(plot).label}`,
+      label: `格位 ${plotNumber(plot)}（${plot.code}）· ${cellColor(plot).label}`,
     });
   }
   const saleByCustomer = new Map<string, CemeterySale>();
@@ -2434,11 +2449,7 @@ const sectionPathMap = computed(() => {
           </div>
 
           <!-- 智能跳至（排 / 排-号 / 格位编码 / 申请人姓名） -->
-          <div
-            v-if="selectedSection && maxRow > 0"
-            class="pm-jump"
-            title="输入排号回车跳到该排；输入「排-号」（如 12-8）、格位编码或申请人姓名可定位到具体格位"
-          >
+          <div v-if="selectedSection" class="pm-jump" :title="jumpTitle">
             <span>跳至</span>
             <input
               v-model="jumpRowInput"
@@ -2510,12 +2521,10 @@ const sectionPathMap = computed(() => {
           <PlotHoverCard
             v-if="hoverState"
             :applicant="applicantMap.get(hoverState.plot.id) ?? ''"
-            :col-no="plotNo(hoverState.plot)"
             :deceased-info="deceasedInfoMap.get(hoverState.plot.id) ?? ''"
             :flip="hoverState.flip"
             :plot="hoverState.plot"
             :plot-type-name="plotTypeMap.get(hoverState.plot.typeId) ?? '-'"
-            :row-no="plotRowNo(hoverState.plot)"
             :section-path="sectionPathMap.get(hoverState.plot.sectionId) ?? ''"
             :x="hoverState.x"
             :y="hoverState.y"

@@ -8,12 +8,16 @@ import type {
 } from '#/api/cemetery/types';
 
 /**
- * 格位编号引擎：给墓区的 rows × cols 网格分配「排号-号」。
+ * 格位编号引擎：给墓区的 rows × cols 网格分配编号。
  *
+ * 编号 = 前编号（第几排）+ 分隔符 + 后编号（第几位），如 1-1、1-2。
  * 物理坐标 row/col 固定为图面位置（row 自上而下、col 自左而右），
- * 业务编号 rowNo/colNo 由排列规则决定，两者分开存储。
+ * 前编号 rowNo / 后编号 colNo 由排列规则决定，两者分开存储。
  * 预览与生成共用这一个函数，保证所见即所得。
  */
+
+/** 默认编号分隔符 */
+export const DEFAULT_PLOT_NUMBER_SEP = '-';
 
 /** 默认规则：横向排、顺排、每排从 1 号起、左上起编、跳过含 4 的号 */
 export const DEFAULT_PLOT_NUMBER_RULE: PlotNumberRule = {
@@ -21,9 +25,11 @@ export const DEFAULT_PLOT_NUMBER_RULE: PlotNumberRule = {
   orient: 'h',
   skipDigits: [4],
   skipNumbers: [],
+  skipRows: false,
   snake: false,
   start: 'tl',
   startNo: 1,
+  startRowNo: 1,
 };
 
 export function isSkippedNo(
@@ -83,8 +89,8 @@ export function formatSkippedNos(nos: number[], maxItems = 8): string {
  * - orient：排沿水平方向（h）还是竖直方向（v）延伸
  * - start：第 1 排第 1 号所在的角，决定排序方向与第 1 排的号方向
  * - snake：Z 型，偶数排的号方向与奇数排相反
- * - continuous：false 每排从起始号重编；true 全区沿用同一个号序列
- * - 跳号不占位：被跳过的号直接略过，格位数量不变
+ * - continuous：false 每排的后编号从起始号重编；true 全区沿用同一个号序列
+ * - 调号不占位：被跳过的号直接略过，格位数量不变；skipRows 时排号也照此跳
  */
 export function layoutPlotNumbers(
   rows: number,
@@ -101,6 +107,18 @@ export function layoutPlotNumbers(
   const groupsForward = horizontal ? topStart : leftStart;
   const nosForward = horizontal ? leftStart : topStart;
   const startNo = Math.max(1, Math.floor(rule.startNo || 1));
+  const startRowNo = Math.max(1, Math.floor(rule.startRowNo || 1));
+
+  // 前编号：按排的先后顺序递增
+  const rowNos: number[] = [];
+  let nextRowNo = startRowNo;
+  for (let group = 0; group < groupCount; group++) {
+    while (rule.skipRows && isSkippedNo(nextRowNo, rule)) {
+      nextRowNo++;
+    }
+    rowNos.push(nextRowNo);
+    nextRowNo++;
+  }
 
   const cells: NumberedPlotCell[] = [];
   let no = startNo;
@@ -126,7 +144,7 @@ export function layoutPlotNumbers(
         col: horizontal ? posLine : groupLine,
         colNo: no,
         row: horizontal ? groupLine : posLine,
-        rowNo: group + 1,
+        rowNo: rowNos[group] ?? startRowNo + group,
         skippedBefore,
       });
       no++;
@@ -142,16 +160,17 @@ export function layoutPlotNumbers(
     groupCount,
     groupLen,
     lastNo,
+    lastRowNo: rowNos.at(-1) ?? startRowNo,
     skippedCount,
   };
 }
 
-/** 排号（旧数据没有编号字段时回退到物理行） */
+/** 排号（前编号；旧数据没有编号字段时回退到物理行） */
 export function plotRowNo(plot: Pick<CemeteryPlot, 'row' | 'rowNo'>): number {
   return plot.rowNo ?? plot.row;
 }
 
-/** 号（旧数据没有编号字段时回退到物理列） */
+/** 号（后编号；旧数据没有编号字段时回退到物理列） */
 export function plotNo(plot: Pick<CemeteryPlot, 'col' | 'colNo'>): number {
   return plot.colNo ?? plot.col;
 }
@@ -161,4 +180,51 @@ export function sectionOrient(
   section: null | undefined | { orient?: PlotOrient },
 ): PlotOrient {
   return section?.orient === 'v' ? 'v' : 'h';
+}
+
+/** 完整编号 = 前编号（排号）+ 分隔符 + 后编号（号） */
+export function formatPlotNo(
+  rowNo: number,
+  colNo: number,
+  sep: string = DEFAULT_PLOT_NUMBER_SEP,
+): string {
+  return `${rowNo}${sep}${colNo}`;
+}
+
+/** 墓区的编号分隔符；'' 是合法值（不分隔），只有缺省才回退到默认值 */
+export function sectionNumberSep(
+  section: null | undefined | { numberSep?: string },
+): string {
+  return section?.numberSep ?? DEFAULT_PLOT_NUMBER_SEP;
+}
+
+/** 格位的完整编号：优先用生成时存下的 no，旧数据按「排号-号」现算 */
+export function plotNumber(
+  plot: Pick<CemeteryPlot, 'col' | 'colNo' | 'no' | 'row' | 'rowNo'>,
+): string {
+  if (plot.no) {
+    return plot.no;
+  }
+  return formatPlotNo(plotRowNo(plot), plotNo(plot));
+}
+
+/**
+ * 解析用户输入的编号：纯数字 = 只给了前编号（排号）；
+ * 「12-8」「12.8」「12/8」= 前编号 + 任意分隔符 + 后编号。解析不了返回 null。
+ */
+export function parsePlotNo(
+  text: string,
+): null | { no?: number; rowNo: number } {
+  const raw = text.replaceAll(/\s+/g, '');
+  if (/^\d+$/.test(raw)) {
+    return { rowNo: Number.parseInt(raw, 10) };
+  }
+  const pair = raw.match(/^(\d+)\D+(\d+)$/);
+  if (!pair) {
+    return null;
+  }
+  return {
+    no: Number.parseInt(pair[2] ?? '', 10),
+    rowNo: Number.parseInt(pair[1] ?? '', 10),
+  };
 }

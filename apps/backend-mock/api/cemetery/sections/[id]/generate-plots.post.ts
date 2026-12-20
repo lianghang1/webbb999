@@ -95,6 +95,11 @@ export default eventHandler(async (event) => {
     typeId: String(body.typeId),
     cells,
     orient: body.orient === 'v' ? 'v' : 'h',
+    // 分隔符最多 2 个字符；'' 表示不分隔，所以不能用 || 兜底
+    numberSep:
+      typeof body.numberSep === 'string'
+        ? body.numberSep.trim().slice(0, 2)
+        : undefined,
     cryptCount: [1, 2, 4].includes(parsedCrypt) ? parsedCrypt : 1,
     area:
       body.area === undefined || body.area === null
