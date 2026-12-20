@@ -17,6 +17,7 @@ import {
   updatePlotBuildStatusApi,
 } from '#/api';
 
+import { plotNo, plotRowNo } from '../shared/plot-numbering';
 import { plotDrawerState } from './plot-drawer-state';
 import { cellColor } from './plot-status';
 
@@ -248,7 +249,7 @@ async function actRelease() {
               </span>
             </div>
             <div class="head-sub">
-              第 {{ plot.row }} 排 / 第 {{ plot.col }} 号 ·
+              第 {{ plotRowNo(plot) }} 排 / 第 {{ plotNo(plot) }} 号 ·
               {{ plotTypeName || '未指定墓型' }} ·
               {{ cryptCountLabel(plot.cryptCount) }}
             </div>

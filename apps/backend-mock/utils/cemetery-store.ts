@@ -49,6 +49,8 @@ export interface MockSection {
   name: string;
   code: string;
   sort: number;
+  /** 排的方向：h 横向排（默认）/ v 竖向排 */
+  orient?: 'h' | 'v';
   remark?: string;
   createTime: string;
 }
@@ -67,6 +69,9 @@ export interface MockPlot {
   sectionId: string;
   row: number;
   col: number;
+  /** 业务编号「排号」「号」，由编号引擎生成；旧数据缺省回退到 row/col */
+  rowNo?: number;
+  colNo?: number;
   code: string;
   typeId: string;
   /** 穴数：1 单穴 / 2 双穴（合葬）/ 4 多穴（家族墓） */
@@ -758,12 +763,21 @@ export function countPlotsBySection(sectionId: string) {
   return { total, built };
 }
 
+/** 编号结果中的一个格位：物理坐标 + 业务编号（由前端编号引擎算出，预览与生成共用） */
+export interface GeneratedPlotCell {
+  row: number;
+  col: number;
+  rowNo: number;
+  colNo: number;
+}
+
 export interface GeneratePlotsOptions {
   parkId: string;
   sectionId: string;
-  rows: number;
-  cols: number;
   typeId: string;
+  cells: GeneratedPlotCell[];
+  /** 排的方向，写入墓区供平面图标尺/聚焦使用 */
+  orient?: 'h' | 'v';
   cryptCount?: number;
   area?: number;
   price?: number;
@@ -774,27 +788,31 @@ export function generatePlots(options: GeneratePlotsOptions) {
   if (!section) {
     return null;
   }
+  if (options.orient) {
+    section.orient = options.orient;
+  }
   const created: MockPlot[] = [];
-  for (let row = 1; row <= options.rows; row++) {
-    for (let col = 1; col <= options.cols; col++) {
-      const item: MockPlot = {
-        id: createId(),
-        parkId: options.parkId,
-        sectionId: options.sectionId,
-        row,
-        col,
-        code: `${section.code}-${String(row).padStart(2, '0')}-${String(col).padStart(2, '0')}`,
-        typeId: options.typeId,
-        cryptCount: options.cryptCount ?? 1,
-        buildStatus: 'unbuilt',
-        saleStatus: 'none',
-        area: options.area,
-        price: options.price,
-        createTime: now(),
-      };
-      plots.push(item);
-      created.push(item);
-    }
+  for (const cell of options.cells) {
+    const code = `${section.code}-${String(cell.rowNo).padStart(2, '0')}-${String(cell.colNo).padStart(2, '0')}`;
+    const item: MockPlot = {
+      id: createId(),
+      parkId: options.parkId,
+      sectionId: options.sectionId,
+      row: cell.row,
+      col: cell.col,
+      rowNo: cell.rowNo,
+      colNo: cell.colNo,
+      code,
+      typeId: options.typeId,
+      cryptCount: options.cryptCount ?? 1,
+      buildStatus: 'unbuilt',
+      saleStatus: 'none',
+      area: options.area,
+      price: options.price,
+      createTime: now(),
+    };
+    plots.push(item);
+    created.push(item);
   }
   return created;
 }

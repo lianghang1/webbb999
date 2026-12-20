@@ -16,11 +16,15 @@ import { cellColor, mainActionOf, priceWan } from './plot-status';
 const props = withDefaults(
   defineProps<{
     applicant?: string;
+    /** 号（业务编号，调号后与物理列不同） */
+    colNo?: number;
     deceasedInfo?: string;
     /** 是否翻转到瓷片下方（靠近视口顶部时） */
     flip?: boolean;
     plot: CemeteryPlot;
     plotTypeName?: string;
+    /** 排号（业务编号，竖向排/反向编号时与物理行不同） */
+    rowNo?: number;
     /** 视口坐标（fixed：x 为瓷片中心；y 未翻转时为瓷片顶部、翻转时为瓷片底部，由父级按 getBoundingClientRect 计算） */
     x: number;
     y: number;
@@ -29,9 +33,11 @@ const props = withDefaults(
   }>(),
   {
     applicant: '',
+    colNo: 0,
     deceasedInfo: '',
     flip: false,
     plotTypeName: '',
+    rowNo: 0,
     sectionPath: '',
   },
 );
@@ -101,7 +107,7 @@ const cardStyle = computed(() => ({
     </div>
 
     <div v-if="sectionPath" class="phc-path">
-      {{ sectionPath }} › {{ plot.row }}排{{ plot.col }}号
+      {{ sectionPath }} › {{ rowNo || plot.row }}排{{ colNo || plot.col }}号
     </div>
 
     <div class="phc-tags">

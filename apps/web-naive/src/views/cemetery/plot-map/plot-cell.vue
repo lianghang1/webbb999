@@ -3,6 +3,7 @@ import type { CemeteryPlot } from '#/api/cemetery/types';
 
 import { computed } from 'vue';
 
+import { plotNo, plotRowNo } from '../shared/plot-numbering';
 import { cellColor, priceWan } from './plot-status';
 
 /**
@@ -20,6 +21,11 @@ const props = withDefaults(
     viewMode?: 'icon' | 'info' | 'price';
   }>(),
   { selected: false, viewMode: 'icon' },
+);
+
+/** 瓷片上的「排-号」：业务编号，旧数据没有编号字段时回退到物理坐标 */
+const codeText = computed(
+  () => `${plotRowNo(props.plot)}-${plotNo(props.plot)}`,
 );
 
 const cellKey = computed(() => {
@@ -106,12 +112,12 @@ const priceText = computed(() => priceWan(props.plot.price) ?? '未定价');
           :y="y"
         />
       </svg>
-      <span class="tile-code">{{ plot.row }}-{{ plot.col }}</span>
+      <span class="tile-code">{{ codeText }}</span>
     </template>
 
     <!-- 信息模式：编号 + 状态 -->
     <template v-else-if="viewMode === 'info'">
-      <span class="tile-big">{{ plot.row }}-{{ plot.col }}</span>
+      <span class="tile-big">{{ codeText }}</span>
       <span
         class="tile-sub"
         :style="{
@@ -125,7 +131,7 @@ const priceText = computed(() => priceWan(props.plot.price) ?? '未定价');
     <!-- 价格模式：价格 + 编号 -->
     <template v-else>
       <span class="tile-big tile-price">{{ priceText }}</span>
-      <span class="tile-sub">{{ plot.row }}-{{ plot.col }}</span>
+      <span class="tile-sub">{{ codeText }}</span>
     </template>
   </div>
 </template>

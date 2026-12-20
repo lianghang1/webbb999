@@ -8,6 +8,7 @@ import type {
   CemeteryPlot,
   CemeteryPlotType,
   CemeterySection,
+  PlotOrient,
 } from '#/api/cemetery/types';
 
 import {
@@ -53,6 +54,7 @@ import BurialCreateModal from '../burials/burial-create-modal.vue';
 import SaleCreateModal from '../sales/sale-create-modal.vue';
 import SalePaymentModal from '../sales/sale-payment-modal.vue';
 import SaleSignModal from '../sales/sale-sign-modal.vue';
+import { plotNo, plotRowNo, sectionOrient } from '../shared/plot-numbering';
 import PlotDetailDrawer from './plot-detail-drawer.vue';
 import { plotDrawerState } from './plot-drawer-state';
 import PlotHoverCard from './plot-hover-card.vue';
@@ -101,8 +103,12 @@ const statusFilterSet = ref<Set<string>>(new Set());
 const hideUnbuilt = ref(false);
 /** 快捷键说明卡 */
 const helpOpen = ref(false);
-/** 排级聚焦（树点排节点 → 地图只亮该排） */
-const rowFocus = ref<null | { row: number; sectionId: string }>(null);
+/** 排聚焦（只看某一排）：axis 为排延伸的物理轴 —— h 同一物理行 / v 同一物理列 */
+const rowFocus = ref<null | {
+  axis: PlotOrient;
+  index: number;
+  sectionId: string;
+}>(null);
 const scale = ref(1);
 /** 展示模式：图标（墓碑）/ 信息（状态）/ 价格 */
 const viewMode = ref<'icon' | 'info' | 'price'>('icon');
@@ -450,9 +456,47 @@ const plotMap = computed(() => {
   return map;
 });
 
+/** 当前墓区排的方向：竖向排时「排」沿列延伸，标尺/聚焦/跳转都要换轴 */
+const sectionIsVertical = computed(
+  () => sectionOrient(selectedSection.value) === 'v',
+);
+
+/** 物理行 / 物理列 → 排号（业务编号可能与物理坐标相反，如排从下往上编号） */
+const rowNoByRow = computed(() => {
+  const map = new Map<number, number>();
+  for (const item of plots.value) {
+    map.set(item.row, plotRowNo(item));
+  }
+  return map;
+});
+const rowNoByCol = computed(() => {
+  const map = new Map<number, number>();
+  for (const item of plots.value) {
+    map.set(item.col, plotRowNo(item));
+  }
+  return map;
+});
+
+/** 最大排号 / 最大号（跳转提示用；调号后号不连续，不能按格数推） */
+const maxRowNo = computed(() => {
+  let max = 0;
+  for (const item of plots.value) {
+    max = Math.max(max, plotRowNo(item));
+  }
+  return max;
+});
+const maxNo = computed(() => {
+  let max = 0;
+  for (const item of plots.value) {
+    max = Math.max(max, plotNo(item));
+  }
+  return max;
+});
+
 const filteredKeys = computed(() => {
   const keys = new Set<string>();
-  if (statusFilterSet.value.size === 0 && !rowFocus.value) {
+  const focus = rowFocus.value;
+  if (statusFilterSet.value.size === 0 && !focus) {
     return null;
   }
   for (const item of plots.value) {
@@ -460,9 +504,9 @@ const filteredKeys = computed(() => {
       statusFilterSet.value.size === 0 ||
       statusFilterSet.value.has(cellKey(item));
     const okRow =
-      !rowFocus.value ||
-      (item.sectionId === rowFocus.value.sectionId &&
-        item.row === rowFocus.value.row);
+      !focus ||
+      (item.sectionId === focus.sectionId &&
+        (focus.axis === 'v' ? item.col : item.row) === focus.index);
     const okAdv = matchesAdvFilter(item);
     if (okStatus && okRow && okAdv) {
       keys.add(`${item.row}-${item.col}`);
@@ -645,54 +689,76 @@ function flashGridCell(row: number, col: number) {
 // ---------------------------------------------------------------- 跳至排导航（大墓区快速定位）
 
 const jumpRowInput = ref('');
-/** 跳排后的临时高亮（区别于「只看该排」的 rowFocus，不影响置灰） */
-const rowFlash = ref(0);
-let rowFlashTimer: null | ReturnType<typeof setTimeout> = null;
+/** 跳排后的临时高亮（区别于「只看该排」的 rowFocus，不影响置灰）；axis = 排延伸的物理轴 */
+const lineFlash = ref<null | { axis: PlotOrient; index: number }>(null);
+let lineFlashTimer: null | ReturnType<typeof setTimeout> = null;
 
+/** 把某一排（横向排 = 物理行 / 竖向排 = 物理列）滚到视口中央，另一轴保持不动 */
+function scrollToLine(axis: PlotOrient, index: number): boolean {
+  if (axis === 'h') {
+    return scrollToGrid(index);
+  }
+  const vp = viewportEl.value;
+  if (coordinateMode.value || !vp || index < 1 || index > maxCol.value) {
+    return false;
+  }
+  const x = GRID_PAD + RULER_W + (index - 1) * COL_W + TILE_W / 2;
+  vp.scrollTo({
+    behavior: 'smooth',
+    left: Math.max(0, x - vp.clientWidth / 2),
+    top: vp.scrollTop,
+  });
+  return true;
+}
+
+function flashLine(axis: PlotOrient, index: number) {
+  lineFlash.value = { axis, index };
+  if (lineFlashTimer) {
+    clearTimeout(lineFlashTimer);
+  }
+  lineFlashTimer = setTimeout(() => {
+    lineFlash.value = null;
+    lineFlashTimer = null;
+  }, 2600);
+}
+
+/** 输入按「排号 / 排号-号」解释；调号后号不连续，必须按业务编号查而不是换算坐标 */
 function doJumpRow() {
   const raw = jumpRowInput.value.trim();
   if (!raw) return;
   // 「12-8」/「12:8」定位到具体格位并闪烁；纯数字跳排
   const pair = raw.match(/^(\d+)\s*[-:、,]\s*(\d+)$/);
   if (pair) {
-    const row = Number.parseInt(pair[1] ?? '', 10);
-    const col = Number.parseInt(pair[2] ?? '', 10);
-    if (
-      !Number.isFinite(row) ||
-      !Number.isFinite(col) ||
-      row < 1 ||
-      row > maxRow.value ||
-      col < 1 ||
-      col > maxCol.value
-    ) {
+    const rowNo = Number.parseInt(pair[1] ?? '', 10);
+    const no = Number.parseInt(pair[2] ?? '', 10);
+    const plot = plots.value.find(
+      (p) => plotRowNo(p) === rowNo && plotNo(p) === no,
+    );
+    if (!plot) {
       message.warning(
-        `请输入 1~${maxRow.value} 排、1~${maxCol.value} 号，如 12-8`,
+        `当前墓区没有第 ${rowNo} 排 ${no} 号：排号 1~${maxRowNo.value}、号 1~${maxNo.value}（被跳过的号不存在）`,
       );
       return;
     }
-    if (scrollToGrid(row, col)) {
-      flashGridCell(row, col);
+    if (scrollToGrid(plot.row, plot.col)) {
+      flashGridCell(plot.row, plot.col);
     }
     jumpRowInput.value = '';
     return;
   }
   if (/^\d+$/.test(raw)) {
-    const row = Number.parseInt(raw, 10);
-    if (row < 1 || row > maxRow.value) {
+    const rowNo = Number.parseInt(raw, 10);
+    const member = plots.value.find((p) => plotRowNo(p) === rowNo);
+    if (!member) {
       message.warning(
-        `请输入 1 ~ ${maxRow.value} 之间的排号、排-号、格位编码或申请人姓名`,
+        `请输入 1 ~ ${maxRowNo.value} 之间的排号、排-号、格位编码或申请人姓名`,
       );
       return;
     }
-    if (scrollToGrid(row)) {
-      rowFlash.value = row;
-      if (rowFlashTimer) {
-        clearTimeout(rowFlashTimer);
-      }
-      rowFlashTimer = setTimeout(() => {
-        rowFlash.value = 0;
-        rowFlashTimer = null;
-      }, 2600);
+    const axis: PlotOrient = sectionIsVertical.value ? 'v' : 'h';
+    const index = axis === 'v' ? member.col : member.row;
+    if (scrollToLine(axis, index)) {
+      flashLine(axis, index);
     }
     jumpRowInput.value = '';
     return;
@@ -915,7 +981,7 @@ const filterLabel = computed(() => {
     );
   }
   if (rowFocus.value) {
-    parts.push(`第 ${rowFocus.value.row} 排`);
+    parts.push(`第 ${rowFocus.value.index} 排`);
   }
   return parts.join(' + ');
 });
@@ -1025,14 +1091,39 @@ function clearAdvFilter() {
   advFilter.value = { crypt: '', orientation: '', priceTier: '', typeId: '' };
 }
 
-/** 行标尺点击：只看该排（再点取消） */
-function toggleRowFocus(row: number) {
+/** 排标尺点击：只看该排（再点取消）。axis = 排延伸的物理轴：h 行标尺 / v 列标尺 */
+function toggleRowFocus(axis: PlotOrient, index: number) {
   if (!selectedSection.value) return;
-  if (rowFocus.value && rowFocus.value.row === row) {
+  const current = rowFocus.value;
+  if (current && current.axis === axis && current.index === index) {
     rowFocus.value = null;
     return;
   }
-  rowFocus.value = { row, sectionId: selectedSection.value.id };
+  rowFocus.value = { axis, index, sectionId: selectedSection.value.id };
+}
+
+function isLineFocused(axis: PlotOrient, index: number): boolean {
+  const current = rowFocus.value;
+  return !!current && current.axis === axis && current.index === index;
+}
+
+function isLineFlashed(axis: PlotOrient, index: number): boolean {
+  const current = lineFlash.value;
+  return !!current && current.axis === axis && current.index === index;
+}
+
+/** 竖向排时行标尺只是位置刻度，不能按排聚焦 */
+function onRowRulerClick(row: number) {
+  if (!sectionIsVertical.value) {
+    toggleRowFocus('h', row);
+  }
+}
+
+/** 列标尺只在竖向排时才是排标尺 */
+function onColRulerClick(col: number) {
+  if (sectionIsVertical.value) {
+    toggleRowFocus('v', col);
+  }
 }
 
 function clearFilters() {
@@ -1527,7 +1618,7 @@ const searchPool = computed<SearchItem[]>(() => {
   for (const plot of parkPlots.value) {
     items.push({
       value: plot.id,
-      label: `格位 ${plot.code}（${plot.row}排${plot.col}号）· ${cellColor(plot).label}`,
+      label: `格位 ${plot.code}（${plotRowNo(plot)}排${plotNo(plot)}号）· ${cellColor(plot).label}`,
     });
   }
   const saleByCustomer = new Map<string, CemeterySale>();
@@ -1803,8 +1894,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onWindowKeydown);
   clearHoverTimers();
   hoverState.value = null;
-  if (rowFlashTimer) {
-    clearTimeout(rowFlashTimer);
+  if (lineFlashTimer) {
+    clearTimeout(lineFlashTimer);
   }
 });
 
@@ -2057,29 +2148,55 @@ const sectionPathMap = computed(() => {
                     class="map-band-line"
                     :style="{ top: `${GRID_PAD + TOP_RULER_H + ly}px` }"
                   ></div>
-                  <!-- 行标尺（点击只看该排） -->
+                  <!-- 行标尺：横向排 = 排标尺（点击只看该排）；竖向排 = 位置刻度 -->
                   <div
                     v-for="row in visibleRows"
                     :key="`rr-${row}`"
                     class="row-ruler"
                     :class="{
-                      'row-ruler--active': rowFocus?.row === row,
-                      'row-ruler--flash': rowFlash === row,
+                      'row-ruler--active':
+                        !sectionIsVertical && isLineFocused('h', row),
+                      'row-ruler--flash':
+                        !sectionIsVertical && isLineFlashed('h', row),
+                      'row-ruler--plain': sectionIsVertical,
                     }"
                     :style="rowRulerStyle(row)"
-                    :title="`只看第 ${row} 排`"
-                    @click="toggleRowFocus(row)"
+                    :title="
+                      sectionIsVertical
+                        ? `第 ${row} 行`
+                        : `只看第 ${rowNoByRow.get(row) ?? row} 排`
+                    "
+                    @click="onRowRulerClick(row)"
                   >
-                    {{ row }} 排
+                    <template v-if="sectionIsVertical">{{ row }}</template>
+                    <template v-else>
+                      {{ rowNoByRow.get(row) ?? row }} 排
+                    </template>
                   </div>
-                  <!-- 列标尺 -->
+                  <!-- 列标尺：竖向排时它是排标尺（点击只看该排） -->
                   <div
                     v-for="col in visibleCols"
                     :key="`cr-${col}`"
                     class="col-ruler"
+                    :class="{
+                      'col-ruler--pick': sectionIsVertical,
+                      'col-ruler--active':
+                        sectionIsVertical && isLineFocused('v', col),
+                      'col-ruler--flash':
+                        sectionIsVertical && isLineFlashed('v', col),
+                    }"
                     :style="colRulerStyle(col)"
+                    :title="
+                      sectionIsVertical
+                        ? `只看第 ${rowNoByCol.get(col) ?? col} 排`
+                        : undefined
+                    "
+                    @click="onColRulerClick(col)"
                   >
-                    {{ col }}
+                    <template v-if="sectionIsVertical">
+                      {{ rowNoByCol.get(col) ?? col }} 排
+                    </template>
+                    <template v-else>{{ col }}</template>
                   </div>
                   <!-- 可视瓷片（虚拟化：只渲染可视窗口 ± 缓冲；缩放下限保证不超流畅上限） -->
                   <PlotMarker
@@ -2393,10 +2510,12 @@ const sectionPathMap = computed(() => {
           <PlotHoverCard
             v-if="hoverState"
             :applicant="applicantMap.get(hoverState.plot.id) ?? ''"
+            :col-no="plotNo(hoverState.plot)"
             :deceased-info="deceasedInfoMap.get(hoverState.plot.id) ?? ''"
             :flip="hoverState.flip"
             :plot="hoverState.plot"
             :plot-type-name="plotTypeMap.get(hoverState.plot.typeId) ?? '-'"
+            :row-no="plotRowNo(hoverState.plot)"
             :section-path="sectionPathMap.get(hoverState.plot.sectionId) ?? ''"
             :x="hoverState.x"
             :y="hoverState.y"
@@ -2702,6 +2821,14 @@ const sectionPathMap = computed(() => {
   opacity: 1;
 }
 
+/* 竖向排：行标尺退化为位置刻度，不可点击 */
+.row-ruler--plain,
+.row-ruler--plain:hover {
+  cursor: default;
+  background: transparent;
+  opacity: 0.4;
+}
+
 .col-ruler {
   width: 64px;
   font-size: 11px;
@@ -2709,6 +2836,30 @@ const sectionPathMap = computed(() => {
   color: #595959;
   text-align: center;
   user-select: none;
+}
+
+/* 竖向排：列标尺即排标尺 */
+.col-ruler--pick {
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.15s ease;
+}
+
+.col-ruler--pick:hover {
+  color: #1971c2;
+  background: rgb(25 113 194 / 8%);
+}
+
+.col-ruler--active {
+  font-weight: 700;
+  color: #1971c2;
+  background: rgb(25 113 194 / 12%);
+}
+
+.col-ruler--flash {
+  font-weight: 700;
+  color: #087f5b;
+  background: rgb(24 160 88 / 16%);
 }
 
 .plot-slot {
@@ -2927,7 +3078,7 @@ const sectionPathMap = computed(() => {
   border-radius: 4px;
 }
 
-/* ---- 规划区说明 ---- */
+/* ---- 规划区说明（纯提示，不拦截鼠标：盖住的瓷片仍可悬停/点开档案） ---- */
 .pm-plan-note {
   position: absolute;
   top: 50%;
@@ -2936,6 +3087,7 @@ const sectionPathMap = computed(() => {
   padding: 10px 18px;
   font-size: 13px;
   color: #868e96;
+  pointer-events: none;
   user-select: none;
   background: rgb(255 255 255 / 92%);
   border: 1px dashed #ced4da;
