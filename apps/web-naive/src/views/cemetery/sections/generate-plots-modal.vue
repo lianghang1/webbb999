@@ -534,7 +534,9 @@ async function submit() {
 <style scoped>
 .gp {
   display: grid;
-  grid-template-columns: 330px minmax(0, 1fr);
+
+  /* 左栏两列各需 176px：「每排重编 / 全区连续」按钮组宽 171px，窄了会压到「起始角」 */
+  grid-template-columns: 380px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
