@@ -54,7 +54,10 @@ type GridItem = GridCell | GridLabel;
 
 /** 预览最多显示的排数 / 每排位数，超出部分只取靠起始角一侧 */
 const PREVIEW_LINES = 8;
-const PREVIEW_POS = 12;
+const PREVIEW_POS = 10;
+
+/** 预览超过这么多行就压矮格子（竖向排位数多、或排数多时），保证一屏放得下 */
+const DENSE_ROW_THRESHOLD = 7;
 
 const START_OPTIONS: Array<{ label: string; value: PlotNumberStart }> = [
   { label: '左上', value: 'tl' },
@@ -119,8 +122,19 @@ const numberRule = computed<PlotNumberRule>(() => ({
   startNo: startNo.value ?? 1,
 }));
 
+/**
+ * 物理网格：输入始终按字面理解——排数 = 有几条排，每排位数 = 一条排里几位。
+ * 竖向排时「排」沿竖直方向延伸，所以排数落在水平轴（列）上。
+ */
+const physicalRows = computed(() =>
+  orient.value === 'v' ? (cols.value ?? 1) : (rows.value ?? 1),
+);
+const physicalCols = computed(() =>
+  orient.value === 'v' ? (rows.value ?? 1) : (cols.value ?? 1),
+);
+
 const numbering = computed(() =>
-  layoutPlotNumbers(rows.value ?? 1, cols.value ?? 1, numberRule.value),
+  layoutPlotNumbers(physicalRows.value, physicalCols.value, numberRule.value),
 );
 
 const totalCount = computed(() => numbering.value.cells.length);
@@ -154,8 +168,8 @@ function lineWindow(total: number, count: number, forward: boolean) {
  * 返回按「行优先」排好的格子与排标签，用 gridColumn/gridRow 精确落位。
  */
 const grid = computed(() => {
-  const totalRows = rows.value ?? 1;
-  const totalCols = cols.value ?? 1;
+  const totalRows = physicalRows.value;
+  const totalCols = physicalCols.value;
   const horizontal = orient.value !== 'v';
   const leftStart = start.value === 'bl' || start.value === 'tl';
   const topStart = start.value === 'tl' || start.value === 'tr';
@@ -240,6 +254,7 @@ const grid = computed(() => {
   const labelLine = horizontal ? 0 : 1;
   const labelPos = horizontal ? 1 : 0;
   return {
+    dense: rowIdx.length > DENSE_ROW_THRESHOLD,
     horizontal,
     items,
     lines,
@@ -300,12 +315,12 @@ async function submit() {
     const result = await generatePlotsApi(data.section.id, {
       area: area.value ?? undefined,
       cells: numbering.value.cells,
-      cols: cols.value,
+      cols: physicalCols.value,
       cryptCount: cryptCount.value,
       orient: orient.value,
       parkId: store.currentParkId,
       price: price.value ?? undefined,
-      rows: rows.value,
+      rows: physicalRows.value,
       typeId: typeId.value,
     });
     message.success(`已规划 ${result?.count ?? 0} 个格位`);
@@ -436,8 +451,19 @@ async function submit() {
             <b>{{ numbering.skippedCount }}</b> 个号 · 末号
             <b>{{ numbering.lastNo }}</b>
           </span>
+          <span v-if="grid.truncated" class="gp-note">
+            仅预览靠起始角一侧的 {{ grid.lines.length }} 排 ×
+            {{ grid.posUsed }} 位
+          </span>
+          <span class="gp-note">
+            <span class="gp-skip-demo">跳 4</span>
+            表示该位置之前跳过了 4 号
+          </span>
         </div>
-        <div class="gp-preview-body">
+        <div
+          class="gp-preview-body"
+          :class="{ 'gp-preview-body--dense': grid.dense }"
+        >
           <div class="gp-grid" :style="grid.style">
             <template v-for="item in grid.items" :key="item.key">
               <div
@@ -457,17 +483,10 @@ async function submit() {
             </template>
           </div>
         </div>
-        <p class="gp-note">
-          <template v-if="grid.truncated">
-            仅预览靠起始角一侧的 {{ grid.lines.length }} 排 ×
-            {{ grid.posUsed }} 位；
-          </template>
-          <span class="gp-skip-demo">跳 4</span> 表示该位置之前跳过了 4 号
-        </p>
 
-        <!-- 规格：预览下方横向一栏 -->
+        <!-- 规格：预览下方单行 -->
         <div class="gp-spec">
-          <div class="gp-field">
+          <div class="gp-inline">
             <span>规划墓型 <i class="gp-req">*</i></span>
             <NSelect
               v-model:value="typeId"
@@ -476,7 +495,7 @@ async function submit() {
               size="small"
             />
           </div>
-          <div class="gp-field">
+          <div class="gp-inline">
             <span>穴数</span>
             <NSelect
               v-model:value="cryptCount"
@@ -484,22 +503,26 @@ async function submit() {
               size="small"
             />
           </div>
-          <div class="gp-field">
-            <span>面积 ㎡</span>
+          <div class="gp-inline">
+            <span>面积</span>
             <NInputNumber
               v-model:value="area"
               :min="0"
+              :show-button="false"
               :step="0.1"
               size="small"
+              suffix="㎡"
             />
           </div>
-          <div class="gp-field">
-            <span>参考价 元</span>
+          <div class="gp-inline">
+            <span>参考价</span>
             <NInputNumber
               v-model:value="price"
               :min="0"
+              :show-button="false"
               :step="100"
               size="small"
+              suffix="元"
             />
           </div>
         </div>
@@ -587,16 +610,17 @@ async function submit() {
 }
 
 /* 行内的数字输入框占满标签之外的剩余宽度 */
-.gp-inline :deep(.n-input-number) {
+.gp-inline :deep(.n-input-number),
+.gp-inline :deep(.n-select) {
   flex: 1;
   min-width: 0;
 }
 
 .gp-spec {
   display: grid;
-  grid-template-columns: 1.7fr 1fr 1fr 1.2fr;
+  grid-template-columns: 2fr 1.3fr 1fr 1.3fr;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 6px 12px;
   background: #f8f9fa;
   border: 1px solid rgb(0 0 0 / 6%);
   border-radius: 10px;
@@ -647,7 +671,7 @@ async function submit() {
 .gp-preview {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -731,6 +755,31 @@ async function submit() {
   white-space: nowrap;
   background: #fff4e6;
   border-radius: 999px;
+}
+
+/* 行数较多时压矮格子，让预览、说明与规格栏在一屏内可见 */
+.gp-preview-body--dense {
+  min-height: 0;
+  padding: 6px 10px;
+}
+
+.gp-preview-body--dense .gp-grid {
+  gap: 3px;
+}
+
+.gp-preview-body--dense .gp-cell {
+  height: 28px;
+}
+
+.gp-preview-body--dense .gp-cell b {
+  font-size: 12px;
+  line-height: 13px;
+}
+
+.gp-preview-body--dense .gp-skip {
+  padding: 0 3px;
+  font-size: 8px;
+  line-height: 9px;
 }
 
 .gp-skip-demo {
