@@ -35,12 +35,14 @@ export default eventHandler(async (event) => {
   if (plotSectionHasPlots(id)) {
     return useResponseError('该墓区已规划过格位，不可重复规划');
   }
+  const parsedCrypt = Number.parseInt(`${body.cryptCount}`, 10);
   const created = generatePlots({
     parkId: String(body.parkId),
     sectionId: id,
     rows,
     cols,
     typeId: String(body.typeId),
+    cryptCount: [1, 2, 4].includes(parsedCrypt) ? parsedCrypt : 1,
     area:
       body.area === undefined || body.area === null
         ? undefined

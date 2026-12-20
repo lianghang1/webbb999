@@ -789,6 +789,7 @@ export function generatePlots(options: GeneratePlotsOptions) {
         buildStatus: 'unbuilt',
         saleStatus: 'none',
         area: options.area,
+        price: options.price,
         createTime: now(),
       };
       plots.push(item);

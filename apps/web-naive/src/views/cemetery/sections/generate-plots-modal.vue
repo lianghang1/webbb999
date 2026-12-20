@@ -53,6 +53,16 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Select',
       componentProps: {
+        options: [],
+        placeholder: '请选择规划墓型',
+      },
+      fieldName: 'typeId',
+      label: '规划墓型',
+      rules: 'required',
+    },
+    {
+      component: 'Select',
+      componentProps: {
         options: [
           { label: '单穴', value: 1 },
           { label: '双穴（合葬）', value: 2 },
@@ -100,8 +110,10 @@ const [Modal, modalApi] = useVbenModal<ModalData>({
     formApi.setValues({
       area: undefined,
       cols: 10,
+      cryptCount: 1,
       price: undefined,
       rows: 10,
+      typeId: undefined,
     });
   },
 });
